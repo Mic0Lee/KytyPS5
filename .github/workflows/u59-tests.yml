@@ -1,11 +1,9 @@
 name: U59 tests
 
-# Builds the emulator and the tests that need no GPU on every push to main and on pull requests, and runs them.
+# Builds the emulator and the tests that need no GPU on pull requests, and runs them.
 # GitHub's runners have no Vulkan device, so the GPU tests (shader_recompiler_compute and the cache/renderer
 # suites, and kernel_file_system, which opens a hidden Vulkan window) run only locally before releases. No PGO and no IPO: this checks compilation and logic, not speed.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
