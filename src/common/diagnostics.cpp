@@ -78,8 +78,8 @@ std::filesystem::path ExecutableDirectory() {
 		return path.parent_path();
 	}
 #endif
-	std::error_code error;
-	return std::filesystem::current_path(error);
+	std::error_code fallback_error;
+	return std::filesystem::current_path(fallback_error);
 }
 
 std::FILE* OpenFile(const std::filesystem::path& path, const char* mode) {
