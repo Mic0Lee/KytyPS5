@@ -158,7 +158,9 @@
 
 namespace Libs {
 void InitAgcDriver_1(Loader::SymbolDatabase *symbols);
+namespace LibGen5 {
 void InitVideoOut_1(Loader::SymbolDatabase *symbols);
+}
 }
 
 namespace Libs::Graphics {
@@ -60764,7 +60766,7 @@ void CheckAgcReportedCommandSizeApis() {
 void CheckVideoOutGlobalBlendSpaceExport() {
   constexpr const char *name = "VideoOutGlobalBlendSpaceExport";
   Loader::SymbolDatabase symbols;
-  Libs::InitVideoOut_1(&symbols);
+  Libs::LibGen5::InitVideoOut_1(&symbols);
   const auto *symbol = symbols.FindByNid("pA8xxaySl7A", Loader::SymbolType::Func);
   Require(name, "NID registration",
           symbol != nullptr &&
