@@ -62,9 +62,11 @@ Fork'lar topluca birleştirilmemeli.
   aşağıda açıklanan şekilde taşındı; diğer adaylar test/uyumluluk gerekçesi
   olmadan eklenmedi.
 - `vma.cpp` değişen çeviri birimi Linux/Clang ile derlendi. Tam `kyty_emulator`
-  build'i ayrı, değiştirilmemiş `compileWatch.cpp` dosyasında exceptions kapalı
-  olduğu halde `try` kullanılması nedeniyle durdu. Windows build'i ve oyun testi
-  yapılmadı.
+  build'i `compileWatch.cpp` içindeki exception handling, Linux/macOS'ta
+  exceptions kapalı derlendiği için durdu. Bu dosyaya iki platformda da hedefli
+  `-fexceptions` eklendi; aynı Linux job'ında tanılama dosyasındaki değişken
+  yeniden tanımlaması da düzeltildi. Bu CI düzeltmeleri push edildi ancak yeni
+  workflow run'ında henüz doğrulanmadı.
 - PPSA38500 bu çalışma kapsamında başlatılmadı; açılış, menü, oynanış, grafik,
   kararlılık veya performans sonucu kaydedilmedi.
 - Windows RX 6700 XT sisteminde bu hedef için derleme ya da test yapılmadı.
@@ -277,3 +279,4 @@ gider.
 | 2026-12-02 | Native `eaee3ff21a57` | Mevcut guest-PM4 kapsamındaki AGC packet patch API'leri/NID'leri; parser'da olmayan opcode writer'ları alınmadı | Yeni değişiklikler için build/test çalıştırılmadı | Kullanıcı testi bekleniyor | Oyun loglarıyla import ve packet akışı doğrula |
 | 2026-12-02 | Upstream `86a5da13e483`, issues #2557/#2571/#2600/#2651 | AGC size-query NID'leri, Trinity query ve VideoOut blend-space stub eklendi; PRT fiziksel bellek tahsisi ertelendi | NID/size ve Trinity testleri eklendi, çalıştırılmadı | PPSA38500 tekrar testi bekleniyor | Loglarda yeni import/ilerleme olup olmadığını kaydet |
 | 2026-12-02 | Yerel tanılama | Varsayılan `kyty-diagnostics.log`; CPU/RAM/disk, Vulkan/PS5 bellek ve 30 saniyelik guest-flip frametime özeti; önemli olaylar | Build/test çalıştırılmadı | Kullanıcının oyun logu bekleniyor | Flip aralığı GPU çalışma süresi değildir; logu paylaşırken kişisel bilgileri gözden geçir |
+| 2026-12-02 | CI düzeltmesi | Tanılama kaynak dosyasındaki platformlar arası isim çakışması düzeltildi; `compileWatch.cpp` için Linux/macOS'ta hedefli exception derlemesi açıldı | Push edildi; yeni CI ile doğrulama bekleniyor | Beklemede | En son `main` SHA'sında Linux/macOS build'i çalıştır |
