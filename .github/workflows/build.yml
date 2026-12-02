@@ -1,6 +1,9 @@
 name: Build and Release KytyPS5
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 concurrency:
