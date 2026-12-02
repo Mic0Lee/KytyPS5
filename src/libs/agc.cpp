@@ -2168,6 +2168,14 @@ uint32_t* KYTY_SYSV_ABI AgcCbSetShRegistersDirect(CommandBuffer*                
 	return first_cmd;
 }
 
+uint32_t KYTY_SYSV_ABI AgcCbSetShRegistersDirectGetSize(uint32_t num_regs) {
+	PRINT_NAME();
+
+	LOGF("\t num_regs = %" PRIu32 "\n", num_regs);
+
+	return 12u * num_regs;
+}
+
 uint32_t* KYTY_SYSV_ABI AgcCbSetUcRegistersDirect(CommandBuffer*                 buf,
                                                   const volatile ShaderRegister* regs,
                                                   uint32_t                       num_regs) {
@@ -3189,6 +3197,24 @@ uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
 	return cmd;
 }
 
+uint64_t KYTY_SYSV_ABI AgcAcbEventWriteGetSize() {
+	PRINT_NAME();
+
+	return 2u * sizeof(uint32_t);
+}
+
+uint64_t KYTY_SYSV_ABI AgcDcbAtomicMemGetSize() {
+	PRINT_NAME();
+
+	return 9u * sizeof(uint32_t);
+}
+
+uint64_t KYTY_SYSV_ABI AgcAcbAtomicMemGetSize() {
+	PRINT_NAME();
+
+	return 9u * sizeof(uint32_t);
+}
+
 uint32_t* KYTY_SYSV_ABI AgcDcbAcquireMem(CommandBuffer* buf, uint8_t engine, uint32_t cb_db_op,
                                          uint32_t gcr_cntl, const volatile void* base,
                                          uint64_t size_bytes, uint32_t poll_cycles) {
@@ -3325,6 +3351,12 @@ uint32_t* KYTY_SYSV_ABI AgcAcbRewind(CommandBuffer* buf, uint8_t initial_state, 
 		cmd[1] |= (static_cast<uint32_t>(offload & 0x1u) << 24u);
 	}
 	return cmd;
+}
+
+uint64_t KYTY_SYSV_ABI AgcAcbRewindGetSize() {
+	PRINT_NAME();
+
+	return 2u * sizeof(uint32_t);
 }
 
 uint32_t* KYTY_SYSV_ABI AgcAcbWaitRegMem(CommandBuffer* buf, uint8_t size, uint8_t compare_function,
@@ -3522,6 +3554,12 @@ uint32_t* KYTY_SYSV_ABI AgcDcbStallCommandBufferParser(CommandBuffer* buf) {
 	cmd[1] = 0;
 
 	return cmd;
+}
+
+uint64_t KYTY_SYSV_ABI AgcDcbStallCommandBufferParserGetSize() {
+	PRINT_NAME();
+
+	return 2u * sizeof(uint32_t);
 }
 
 uint32_t* KYTY_SYSV_ABI AgcDcbCopyData(CommandBuffer* buf, uint8_t dst, uint8_t dst_cache_policy,
@@ -4121,6 +4159,194 @@ int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchData(uint32_t* cmd, uint64_t data)
 		cmd[6] = static_cast<uint32_t>((data >> 32u) & 0xffffffffu);
 	}
 
+	return OK;
+}
+
+static bool agc_packet_opcode(const uint32_t* cmd, uint32_t opcode) {
+	return cmd != nullptr && ((cmd[0] >> 8u) & 0xffu) == opcode;
+}
+
+static bool agc_is_release_mem_packet(const uint32_t* cmd) {
+	if (cmd == nullptr) {
+		return false;
+	}
+
+	const auto opcode = (cmd[0] >> 8u) & 0xffu;
+	return opcode == Pm4::IT_RELEASE_MEM ||
+	       (opcode == Pm4::IT_NOP && KYTY_PM4_R(cmd[0]) == Pm4::R_RELEASE_MEM);
+}
+
+static bool agc_is_branch_packet(const uint32_t* cmd) {
+	return agc_packet_opcode(cmd, Pm4::IT_INDIRECT_BUFFER) && KYTY_PM4_LEN(cmd[0]) == 14u;
+}
+
+int KYTY_SYSV_ABI AgcAcquireMemSetEngine(uint32_t* cmd, uint8_t engine) {
+	PRINT_NAME();
+
+	if (!agc_packet_opcode(cmd, Pm4::IT_ACQUIRE_MEM)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & 0x7fffffffu) | ((static_cast<uint32_t>(engine) & 0x1u) << 31u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcBranchPatchSetCompareAddress(uint32_t* cmd, uint64_t address) {
+	PRINT_NAME();
+
+	if (!agc_is_branch_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[2] = (cmd[2] & 0x7u) | (static_cast<uint32_t>(address) & ~0x7u);
+	cmd[3] = static_cast<uint32_t>(address >> 32u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcBranchPatchSetThenTargetAddress(uint32_t* cmd, uint64_t target,
+                                                      uint32_t size_in_dwords) {
+	PRINT_NAME();
+
+	if (!agc_is_branch_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[8]  = (cmd[8] & 0x3u) | (static_cast<uint32_t>(target) & ~0x3u);
+	cmd[9]  = static_cast<uint32_t>(target >> 32u);
+	cmd[10] = (cmd[10] & 0xfff00000u) | (size_in_dwords & 0xfffffu);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcBranchPatchSetElseTargetAddress(uint32_t* cmd, uint64_t target,
+                                                      uint32_t size_in_dwords) {
+	PRINT_NAME();
+
+	if (!agc_is_branch_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[11] = (cmd[11] & 0x3u) | (static_cast<uint32_t>(target) & ~0x3u);
+	cmd[12] = static_cast<uint32_t>(target >> 32u);
+	cmd[13] = (cmd[13] & 0xfff00000u) | (size_in_dwords & 0xfffffu);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcBranchPatchSetElseTarget(uint32_t* cmd, uint8_t cache_policy,
+                                              uint64_t target, uint32_t size_in_dwords) {
+	PRINT_NAME();
+
+	if (!agc_is_branch_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[11] = (cmd[11] & 0x3u) | (static_cast<uint32_t>(target) & ~0x3u);
+	cmd[12] = static_cast<uint32_t>(target >> 32u);
+	cmd[13] = (cmd[13] & 0xcff00000u) | (size_in_dwords & 0xfffffu) |
+	          ((static_cast<uint32_t>(cache_policy) & 0x3u) << 28u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchGcrCntl(uint32_t* cmd, uint32_t gcr_cntl) {
+	PRINT_NAME();
+
+	if (!agc_is_release_mem_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & ~(0xfffu << 12u)) | ((gcr_cntl & 0xfffu) << 12u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchType(uint32_t* cmd, uint8_t type) {
+	PRINT_NAME();
+
+	if (!agc_is_release_mem_packet(cmd)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & ~0xf3fu) | (type & 0x3fu) | ((type >= 0x2fu ? 6u : 5u) << 8u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWaitRegMemPatchCompareFunction(uint32_t* cmd, uint8_t compare_function) {
+	PRINT_NAME();
+
+	auto* wait = get_agc_wait_packet(cmd);
+	if (wait == nullptr) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	wait[1] = (wait[1] & ~0x7u) | (compare_function & 0x7u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWaitRegMemPatchMask(uint32_t* cmd, uint32_t mask) {
+	PRINT_NAME();
+
+	auto* wait = get_agc_wait_packet(cmd);
+	if (wait == nullptr) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	wait[((wait[0] >> 8u) & 0xffu) == Pm4::IT_WAIT_REG_MEM ? 5u : 6u] = mask;
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWriteDataPatchCachePolicy(uint32_t* cmd, uint8_t cache_policy) {
+	PRINT_NAME();
+
+	if (!agc_packet_opcode(cmd, Pm4::IT_WRITE_DATA)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & 0xf9ffffffu) | ((static_cast<uint32_t>(cache_policy) & 0x3u) << 25u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWriteDataPatchDst(uint32_t* cmd, uint8_t dst) {
+	PRINT_NAME();
+
+	if (!agc_packet_opcode(cmd, Pm4::IT_WRITE_DATA)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	const uint32_t value = dst;
+	cmd[1] = (cmd[1] & 0x3ffff0ffu) | (((value << 30u) | (value << 7u)) & 0x40000f00u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWriteDataPatchDstSel(uint32_t* cmd, uint8_t dst_sel) {
+	PRINT_NAME();
+
+	if (!agc_packet_opcode(cmd, Pm4::IT_WRITE_DATA)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[1] = (cmd[1] & 0xfffff0ffu) | ((static_cast<uint32_t>(dst_sel) & 0xfu) << 8u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcWriteDataPatchAddress(uint32_t* cmd, uint64_t address) {
+	PRINT_NAME();
+
+	if (!agc_packet_opcode(cmd, Pm4::IT_WRITE_DATA)) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	cmd[2] = static_cast<uint32_t>(address);
+	cmd[3] = static_cast<uint32_t>(address >> 32u);
+	return OK;
+}
+
+int KYTY_SYSV_ABI AgcGetDataPacketPayloadStart(const uint32_t** payload, const uint32_t* cmd,
+                                               uint32_t has_offset) {
+	PRINT_NAME();
+
+	if (payload == nullptr || cmd == nullptr) {
+		return GRAPHICS5_ERROR_INVALID_PACKET;
+	}
+
+	*payload = cmd + (has_offset != 0u ? 2 : 1);
 	return OK;
 }
 

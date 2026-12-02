@@ -120,6 +120,7 @@ uint32_t KYTY_SYSV_ABI  AgcCbSetShRegisterRangeDirectGetSize(uint32_t num_values
 uint32_t* KYTY_SYSV_ABI AgcCbSetShRegistersDirect(CommandBuffer*                 buf,
                                                   const volatile ShaderRegister* regs,
                                                   uint32_t                       num_regs);
+uint32_t KYTY_SYSV_ABI AgcCbSetShRegistersDirectGetSize(uint32_t num_regs);
 uint32_t* KYTY_SYSV_ABI AgcCbSetUcRegistersDirect(CommandBuffer*                 buf,
                                                   const volatile ShaderRegister* regs,
                                                   uint32_t                       num_regs);
@@ -210,10 +211,13 @@ uint32_t* KYTY_SYSV_ABI AgcDcbAcquireMem(CommandBuffer* buf, uint8_t engine, uin
 uint32_t KYTY_SYSV_ABI  AgcDcbAcquireMemGetSize();
 uint32_t* KYTY_SYSV_ABI AgcAcbEventWrite(CommandBuffer* buf, uint8_t event_type,
                                          const volatile void* address);
+uint64_t KYTY_SYSV_ABI AgcAcbEventWriteGetSize();
+uint64_t KYTY_SYSV_ABI AgcDcbAtomicMemGetSize();
 uint32_t* KYTY_SYSV_ABI AgcAcbAcquireMem(CommandBuffer* buf, uint32_t gcr_cntl,
                                          const volatile void* base, uint64_t size_bytes,
                                          uint32_t poll_cycles);
 uint32_t KYTY_SYSV_ABI  AgcAcbAcquireMemGetSize();
+uint64_t KYTY_SYSV_ABI AgcAcbAtomicMemGetSize();
 uint32_t* KYTY_SYSV_ABI AgcAcbCondExec(CommandBuffer* buf, const volatile uint32_t* address,
                                        uint32_t num_dwords);
 uint32_t KYTY_SYSV_ABI  AgcAcbCondExecGetSize();
@@ -221,6 +225,7 @@ uint32_t* KYTY_SYSV_ABI AgcAcbJump(CommandBuffer* buf, uint8_t cache_policy,
                                    const uint32_t* target, uint32_t size_in_dwords);
 uint32_t KYTY_SYSV_ABI  AgcAcbJumpGetSize();
 uint32_t* KYTY_SYSV_ABI AgcAcbRewind(CommandBuffer* buf, uint8_t initial_state, uint8_t offload);
+uint64_t KYTY_SYSV_ABI AgcAcbRewindGetSize();
 uint32_t* KYTY_SYSV_ABI AgcAcbWaitRegMem(CommandBuffer* buf, uint8_t size, uint8_t compare_function,
                                          uint8_t cache_policy, const volatile void* address,
                                          uint64_t reference, uint64_t mask, uint32_t poll_cycles);
@@ -249,6 +254,7 @@ uint32_t* KYTY_SYSV_ABI AgcAcbSetMarker(CommandBuffer* buf, const char* str, uin
 uint32_t* KYTY_SYSV_ABI AgcAcbPushMarker(CommandBuffer* buf, const char* str, uint32_t color);
 uint32_t* KYTY_SYSV_ABI AgcAcbPopMarker(CommandBuffer* buf);
 uint32_t* KYTY_SYSV_ABI AgcDcbStallCommandBufferParser(CommandBuffer* buf);
+uint64_t KYTY_SYSV_ABI AgcDcbStallCommandBufferParserGetSize();
 uint32_t* KYTY_SYSV_ABI AgcDcbCopyData(CommandBuffer* buf, uint8_t dst, uint8_t dst_cache_policy,
                                        uint64_t dst_address, uint8_t src, uint8_t src_cache_policy,
                                        uint64_t src_address_or_immediate, uint8_t item_size,
@@ -310,6 +316,22 @@ int KYTY_SYSV_ABI AgcWaitRegMemPatchAddress(uint32_t* cmd, const volatile void* 
 int KYTY_SYSV_ABI AgcWaitRegMemPatchReference(uint32_t* cmd, uint64_t reference);
 int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchAddress(uint32_t* cmd, const volatile Label* address);
 int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchData(uint32_t* cmd, uint64_t data);
+int KYTY_SYSV_ABI AgcAcquireMemSetEngine(uint32_t* cmd, uint8_t engine);
+int KYTY_SYSV_ABI AgcBranchPatchSetCompareAddress(uint32_t* cmd, uint64_t address);
+int KYTY_SYSV_ABI AgcBranchPatchSetThenTargetAddress(uint32_t* cmd, uint64_t target, uint32_t size_in_dwords);
+int KYTY_SYSV_ABI AgcBranchPatchSetElseTargetAddress(uint32_t* cmd, uint64_t target, uint32_t size_in_dwords);
+int KYTY_SYSV_ABI AgcBranchPatchSetElseTarget(uint32_t* cmd, uint8_t cache_policy, uint64_t target,
+                                              uint32_t size_in_dwords);
+int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchGcrCntl(uint32_t* cmd, uint32_t gcr_cntl);
+int KYTY_SYSV_ABI AgcQueueEndOfPipeActionPatchType(uint32_t* cmd, uint8_t type);
+int KYTY_SYSV_ABI AgcWaitRegMemPatchCompareFunction(uint32_t* cmd, uint8_t compare_function);
+int KYTY_SYSV_ABI AgcWaitRegMemPatchMask(uint32_t* cmd, uint32_t mask);
+int KYTY_SYSV_ABI AgcWriteDataPatchCachePolicy(uint32_t* cmd, uint8_t cache_policy);
+int KYTY_SYSV_ABI AgcWriteDataPatchDst(uint32_t* cmd, uint8_t dst);
+int KYTY_SYSV_ABI AgcWriteDataPatchDstSel(uint32_t* cmd, uint8_t dst_sel);
+int KYTY_SYSV_ABI AgcWriteDataPatchAddress(uint32_t* cmd, uint64_t address);
+int KYTY_SYSV_ABI AgcGetDataPacketPayloadStart(const uint32_t** payload, const uint32_t* cmd,
+                                               uint32_t has_offset);
 
 uint32_t* KYTY_SYSV_ABI AgcDcbSetFlip(CommandBuffer* buf, uint32_t video_out_handle,
                                       int32_t display_buffer_index, uint32_t flip_mode,

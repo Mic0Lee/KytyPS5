@@ -1089,6 +1089,10 @@ target_include_directories(bda_reach_tests PRIVATE ${inc_headers})
 if(NOT KYTY_CLANG_CL)
 	target_compile_options(bda_reach_tests PRIVATE -fexceptions)
 endif()
+add_executable(null_prt_workaround_tests EXCLUDE_FROM_ALL
+	"${KYTY_TESTS_DIR}/NullPrtWorkaroundTests.cpp"
+)
+target_include_directories(null_prt_workaround_tests PRIVATE ${inc_headers})
 add_executable(inplace_candidates_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/InplaceCandidatesTests.cpp"
 	"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/cache/inplaceCandidates.cpp"
@@ -1654,6 +1658,7 @@ if(BUILD_TESTING)
 	add_test(NAME inplace_candidates COMMAND $<TARGET_FILE:inplace_candidates_tests>)
 	add_test(NAME bda_live_windows COMMAND $<TARGET_FILE:bda_live_windows_tests>)
 	add_test(NAME bda_reach COMMAND $<TARGET_FILE:bda_reach_tests>)
+	add_test(NAME null_prt_workaround COMMAND $<TARGET_FILE:null_prt_workaround_tests>)
 	add_test(NAME page_manager COMMAND $<TARGET_FILE:page_manager_tests>)
 	if(KYTY_X86_64_V3)
 		add_test(NAME build_flags COMMAND $<TARGET_FILE:build_flags_tests>)

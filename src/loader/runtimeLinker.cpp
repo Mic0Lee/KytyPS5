@@ -4,6 +4,7 @@
 #include "common/common.h"
 #include "common/crashContext.h"
 #include "common/debugCounters.h"
+#include "common/diagnostics.h"
 #include "common/emulatorConfig.h"
 #include "common/file.h"
 #include "common/fpEnv.h"
@@ -282,6 +283,8 @@ static KYTY_SYSV_ABI uint64_t UnresolvedImportStub(uint64_t record_address) {
 	auto*      record = reinterpret_cast<StubbedImportRecord*>(record_address);
 	const auto call   = record->calls.fetch_add(1, std::memory_order_relaxed) + 1;
 	if (UnresolvedImportLog::ReportFirst(call)) {
+		Common::Diagnostics::WriteEvent(fmt::format("UNRESOLVED_IMPORT symbol={} program={} address=0x{:016x}",
+		                                            record->name, record->program, record->patch_vaddr));
 		printf("Unresolved import stub called: %s (first call; returns 0)\n", record->name.c_str());
 		LOGF("Unresolved import stub called: patch_vaddr=0x%016" PRIx64 " jmprela_index=%" PRIu32
 		     " symbol=%s type=%s bind=%s program=%s\n",
@@ -289,6 +292,8 @@ static KYTY_SYSV_ABI uint64_t UnresolvedImportStub(uint64_t record_address) {
 		     magic_enum::enum_name(record->type), magic_enum::enum_name(record->bind),
 		     record->program.c_str());
 	} else if (UnresolvedImportLog::ReportCount(call)) {
+		Common::Diagnostics::WriteEvent(fmt::format("UNRESOLVED_IMPORT_COUNT symbol={} calls={}",
+		                                            record->name, call));
 		LOGF("Unresolved import stub: %s called %" PRIu64 " times\n", record->name.c_str(), call);
 	}
 	return 0;

@@ -1167,10 +1167,9 @@ private:
 	CommandScheduler&                                 m_scheduler;
 	FaultManager                                      m_fault_manager;
 	// KYTY_BDA_PAGETABLE_SPARSE (GraphicContext::sparse_residency_buffer_enabled): the BDA page
-	// table is a sparse residency buffer. Its blocks get zeroed memory, bound before any entry in
-	// them is written (EnsureBdaTableResident, before ChangeRegister's write); an unbound block
-	// reads as zero, as the dense table's unwritten entries do. Declared before the table so that
-	// the memory is freed after the buffer is destroyed. Null for the dense table.
+	// table is a sparse residency buffer. Empty ranges read as zero; the AMD workaround aliases
+	// them to one shared zero page, while populated blocks receive private zeroed memory before
+	// writes. Declared before the table so its memory is freed after the buffer. Null when dense.
 	struct SparsePageTable;
 	std::unique_ptr<SparsePageTable>                  m_bda_sparse;
 	void EnsureBdaTableResident(uint64_t first_page, uint64_t page_count);

@@ -394,10 +394,10 @@ bool GraphicContext::CreateAllocator() {
 		}
 	}
 
-	// KYTY_VMA_BLOCK_MB=<n> (default unset: VMA's 256 MB; Sakura 45bc441ec via usa-ratt/
-	// KytyPS5-GT7): the size of the memory blocks VMA carves large heaps into. Smaller blocks leave
-	// less unused room inside them on a card short of video memory (64: 6.0 -> 4.35 GB at 1440p on
-	// a 6 GB card in the fork).
+	// Senaxx/KytyPS5 ec6c3f1846: 64 MiB blocks reduced unused space inside VMA's device-local blocks
+	// while loading on a 12 GiB-capped card. This has not been measured on the RX 6700 XT or GTA VI.
+	info.preferredLargeHeapBlockSize = 64ull * 1024ull * 1024ull;
+	// KYTY_VMA_BLOCK_MB=<n> overrides the default (256 restores VMA's default block size).
 	if (const char* value = std::getenv("KYTY_VMA_BLOCK_MB"); value != nullptr) {
 		const auto block_mb = std::strtoull(value, nullptr, 10);
 		if (block_mb != 0) {

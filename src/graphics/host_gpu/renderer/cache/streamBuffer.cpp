@@ -91,11 +91,15 @@ Buffer::Buffer(GraphicContext& graphics, CommandScheduler& scheduler, MemoryUsag
 		buffer_info.pQueueFamilyIndices   = families.data();
 	}
 	if (sparse_residency) {
-		// No memory here: the owner binds pages to the ranges it uses (unbound ranges read zero).
+		// No memory here: the owner binds pages to the ranges it uses. Sparse aliasing is needed
+		// only when the AMD workaround maps every empty page to one shared zero page.
 		EXIT_IF(!graphics.sparse_residency_buffer_enabled || usage != MemoryUsage::DeviceLocal ||
 		        host_cached || static_cast<bool>(flags & vk::BufferUsageFlagBits::eShaderDeviceAddress));
 		buffer_info.flags =
 		    vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency;
+		if (graphics.zero_page_table_enabled) {
+			buffer_info.flags |= vk::BufferCreateFlagBits::eSparseAliased;
+		}
 		vk::Buffer sparse_buffer = nullptr;
 		RequireVulkanSuccess(graphics.device.createBuffer(&buffer_info, nullptr, &sparse_buffer),
 		                     "create sparse residency buffer");

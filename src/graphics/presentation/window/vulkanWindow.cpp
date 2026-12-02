@@ -13,6 +13,7 @@
 #include "graphics/host_gpu/aftermath.h"
 #include "graphics/host_gpu/gpuBreadcrumbs.h"
 #include "graphics/host_gpu/graphicContext.h"
+#include "graphics/host_gpu/nullPrtWorkaround.h"
 #include "graphics/host_gpu/pageManager.h"
 #include "graphics/host_gpu/renderer/cache/uploadDma.h"
 #include "graphics/host_gpu/renderer/commandRecorder.h"
@@ -1416,7 +1417,7 @@ static vk::Device VulkanCreateDevice(GraphicContext& graphics,
 	graphics.precise_occlusion_enabled = device_features.occlusionQueryPrecise == VK_TRUE;
 	// KYTY_BDA_PAGETABLE_SPARSE=1 (default off): the BDA page table (BufferCache, 512 MiB for the
 	// 40-bit guest address space, almost all of it zero) becomes a sparse residency buffer with
-	// memory only behind the entries of registered buffers. Needs unbound ranges to read as zero.
+	// memory only behind the entries of registered buffers. Empty ranges must read as zero.
 	if (const auto* sparse = std::getenv("KYTY_BDA_PAGETABLE_SPARSE");
 	    sparse != nullptr && std::strcmp(sparse, "1") == 0) {
 		uint32_t count = 0;
@@ -1427,19 +1428,47 @@ static vk::Device VulkanCreateDevice(GraphicContext& graphics,
 		                         static_cast<bool>(families[queue_family].queueFlags &
 		                                           vk::QueueFlagBits::eSparseBinding);
 		const auto strict = physical_device.getProperties().sparseProperties.residencyNonResidentStrict;
-		graphics.sparse_residency_buffer_enabled =
+		vk::PhysicalDeviceDriverProperties driver_properties {};
+		vk::PhysicalDeviceProperties2      properties {};
+		properties.pNext = &driver_properties;
+		physical_device.getProperties2(&properties);
+		const char* zero_page_force = std::getenv("KYTY_ZERO_PAGE_TABLE");
+		const bool  wants_zero_page =
+		    WantZeroPageTable(zero_page_force, properties.properties.vendorID,
+		                      static_cast<uint32_t>(driver_properties.driverID),
+		                      properties.properties.driverVersion);
+		const bool sparse_base_available =
 		    supported_features2.features.sparseBinding == VK_TRUE &&
-		    supported_features2.features.sparseResidencyBuffer == VK_TRUE && strict == VK_TRUE &&
-		    queue_binds;
+		    supported_features2.features.sparseResidencyBuffer == VK_TRUE && queue_binds;
+		graphics.zero_page_table_enabled =
+		    sparse_base_available && wants_zero_page &&
+		    supported_features2.features.sparseResidencyAliased == VK_TRUE;
+		graphics.sparse_residency_buffer_enabled =
+		    sparse_base_available && (graphics.zero_page_table_enabled || strict == VK_TRUE);
 		LOGF("BDA page table sparse residency (KYTY_BDA_PAGETABLE_SPARSE): %s (sparseBinding=%u "
-		     "sparseResidencyBuffer=%u residencyNonResidentStrict=%u queue=%u)\n",
+		     "sparseResidencyBuffer=%u residencyNonResidentStrict=%u alias=%u queue=%u)\n",
 		     graphics.sparse_residency_buffer_enabled ? "on" : "unavailable",
 		     static_cast<uint32_t>(supported_features2.features.sparseBinding),
 		     static_cast<uint32_t>(supported_features2.features.sparseResidencyBuffer),
-		     static_cast<uint32_t>(strict), queue_binds ? 1u : 0u);
+		     static_cast<uint32_t>(strict),
+		     static_cast<uint32_t>(supported_features2.features.sparseResidencyAliased),
+		     queue_binds ? 1u : 0u);
+		if (wants_zero_page) {
+			LOGF("BDA zero-page alias workaround (KYTY_ZERO_PAGE_TABLE): %s (%s; vendor 0x%04x, "
+			     "driver id %u, version 0x%08x)\n",
+			     graphics.zero_page_table_enabled ? "on" : "unavailable",
+			     zero_page_force != nullptr && zero_page_force[1] == '\0' &&
+			             (zero_page_force[0] == '0' || zero_page_force[0] == '1')
+			         ? "forced"
+			         : "driver match",
+			     properties.properties.vendorID, static_cast<uint32_t>(driver_properties.driverID),
+			     properties.properties.driverVersion);
+		}
 		if (graphics.sparse_residency_buffer_enabled) {
 			device_features.sparseBinding         = VK_TRUE;
 			device_features.sparseResidencyBuffer = VK_TRUE;
+			device_features.sparseResidencyAliased =
+			    graphics.zero_page_table_enabled ? VK_TRUE : VK_FALSE;
 		}
 	}
 	// KYTY_TEXTURE_SPARSE_RESIDENCY=1|auto (default off; auto in u59-preset.json: on below the 16 GB

@@ -7,6 +7,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/cruzStats.h"
+#include "common/diagnostics.h"
 #include "common/hangTrace.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
@@ -831,6 +832,34 @@ void RenderContext::RunGarbageCollector() {
 	m_texture_cache.RunGarbageCollector();
 	m_buffer_cache.RunGarbageCollector();
 	m_graphics.TrimRetiredImages();
+	if (Common::Diagnostics::GpuReportDue()) {
+		std::array<GraphicContext::HeapUsage, VK_MAX_MEMORY_HEAPS> heaps {};
+		const auto heap_count = m_graphics.GetHeapUsage(heaps);
+		std::string gpu = fmt::format(
+		    "GPU adapter=\"{}\" vendor=0x{:04x} device=0x{:04x} driver=0x{:08x} utilization=n/a "
+		    "memory_budget_source={}",
+		    m_graphics.physical_device_properties.deviceName.data(),
+		    m_graphics.physical_device_properties.vendorID, m_graphics.physical_device_properties.deviceID,
+		    m_graphics.physical_device_properties.driverVersion,
+		    m_graphics.CanReportMemoryUsage() ? "vulkan-driver" : "estimated");
+		for (uint32_t heap = 0; heap < heap_count; heap++) {
+			gpu += fmt::format(" heap{}={}:{:.0f}/{:.0f}MiB", heap,
+			                   heaps[heap].device_local ? "device" : "shared",
+			                   VramStats::ToMiB(heaps[heap].usage),
+			                   VramStats::ToMiB(heaps[heap].budget));
+		}
+		Common::Diagnostics::WriteLine(gpu);
+
+		const auto guest = LibKernel::Memory::GetDebugStats();
+		Common::Diagnostics::WriteLine(fmt::format(
+		    "PS5_MEMORY direct={:.0f}/{:.0f}MiB mapped={:.0f}MiB pool_committed={:.0f}MiB "
+		    "flexible={:.0f}/{:.0f}MiB page_table_cpu={}/{} page_table_gpu={}/{}",
+		    VramStats::ToMiB(guest.direct_allocated), VramStats::ToMiB(guest.direct_total),
+		    VramStats::ToMiB(guest.direct_mapped), VramStats::ToMiB(guest.pool_committed),
+		    VramStats::ToMiB(guest.flexible_used), VramStats::ToMiB(guest.flexible_total),
+		    guest.cpu_page_entries, guest.cpu_page_entries_total, guest.gpu_page_entries,
+		    guest.gpu_page_entries_total));
+	}
 	if (VramStats::ReportDue()) {
 		ReportVram();
 	}

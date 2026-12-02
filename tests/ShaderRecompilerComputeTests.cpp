@@ -64,6 +64,7 @@
 #include "graphics/host_gpu/vulkanCommon.h"
 #include "graphics/presentation/window/f32FlushSelfTest.h"
 #include "graphics/presentation/window/windowInternal.h"
+#include "graphics/presentation/videoOut.h"
 #include "graphics/shader/recompiler/BufferFormat.h"
 #include "graphics/shader/recompiler/CodegenFingerprint.h"
 #include "graphics/shader/recompiler/BvhReference.h"
@@ -157,6 +158,7 @@
 
 namespace Libs {
 void InitAgcDriver_1(Loader::SymbolDatabase *symbols);
+void InitVideoOut_1(Loader::SymbolDatabase *symbols);
 }
 
 namespace Libs::Graphics {
@@ -60714,6 +60716,64 @@ struct AgcCommandBufferLayout {
 static_assert(offsetof(AgcCommandBufferLayout, cursor_up) == 0x10);
 static_assert(offsetof(AgcCommandBufferLayout, reserved_dw) == 0x30);
 
+void CheckAgcShRegisterSizeApi() {
+  constexpr const char *name = "AgcShRegisterSizeApi";
+  Loader::SymbolDatabase symbols;
+  Libs::InitAgcDriver_1(&symbols);
+  const auto *symbol = symbols.FindByNid("yUBESvCCJ4I", Loader::SymbolType::Func);
+  Require(name, "NID registration",
+          symbol != nullptr &&
+              symbol->vaddr ==
+                  reinterpret_cast<uint64_t>(&Gen5::AgcCbSetShRegistersDirectGetSize),
+          "shader-register size query NID did not resolve to its implementation");
+  Require(name, "upper-bound byte size",
+          Gen5::AgcCbSetShRegistersDirectGetSize(0) == 0 &&
+              Gen5::AgcCbSetShRegistersDirectGetSize(1) == 12 &&
+              Gen5::AgcCbSetShRegistersDirectGetSize(0x15555556u) == 8 &&
+              Gen5::AgcCbSetShRegistersDirectGetSize(0xffffffffu) == 0xfffffff4u,
+          "size query did not report three DWORDs per register with 32-bit wrapping");
+  std::printf("[host]    %-32s ok\n", name);
+}
+
+void CheckAgcReportedCommandSizeApis() {
+  constexpr const char *name = "AgcReportedCommandSizeApis";
+  Loader::SymbolDatabase symbols;
+  Libs::InitAgcDriver_1(&symbols);
+  const auto registered = [&symbols](const char *nid, auto function) {
+    const auto *symbol = symbols.FindByNid(nid, Loader::SymbolType::Func);
+    return symbol != nullptr &&
+           symbol->vaddr == reinterpret_cast<uint64_t>(function);
+  };
+  Require(name, "NID registrations",
+          registered("da1Sm8-QDoU", &Gen5::AgcAcbAtomicMemGetSize) &&
+              registered("oz6zQq1JwCE", &Gen5::AgcDcbAtomicMemGetSize) &&
+              registered("Y-5vneiBtzk", &Gen5::AgcAcbEventWriteGetSize) &&
+              registered("0ZOG0jc9nRg", &Gen5::AgcAcbRewindGetSize) &&
+              registered("+u6dKSLWM2o", &Gen5::AgcDcbStallCommandBufferParserGetSize),
+          "a size-query NID did not resolve to its implementation");
+  Require(name, "packet sizes",
+          Gen5::AgcAcbAtomicMemGetSize() == 36 &&
+              Gen5::AgcDcbAtomicMemGetSize() == 36 &&
+              Gen5::AgcAcbEventWriteGetSize() == 8 &&
+              Gen5::AgcAcbRewindGetSize() == 8 &&
+              Gen5::AgcDcbStallCommandBufferParserGetSize() == 8,
+          "reported byte size did not match the corresponding packet layout");
+  std::printf("[host]    %-32s ok\n", name);
+}
+
+void CheckVideoOutGlobalBlendSpaceExport() {
+  constexpr const char *name = "VideoOutGlobalBlendSpaceExport";
+  Loader::SymbolDatabase symbols;
+  Libs::InitVideoOut_1(&symbols);
+  const auto *symbol = symbols.FindByNid("pA8xxaySl7A", Loader::SymbolType::Func);
+  Require(name, "NID registration",
+          symbol != nullptr &&
+              symbol->vaddr ==
+                  reinterpret_cast<uint64_t>(&Libs::VideoOut::VideoOutSetGlobalBlendSpace),
+          "global blend-space VideoOut NID did not resolve to its implementation");
+  std::printf("[host]    %-32s ok\n", name);
+}
+
 // Upstream a5ceb4818: AgcDcbAcquireMem / AgcAcbAcquireMem emit native IT_ACQUIRE_MEM packets whose
 // byte range covers every touched 256-byte block.
 void CheckAgcAcquireMemPackets() {
@@ -63643,6 +63703,12 @@ int main(int argc, char **argv) {
     CheckPm4WaitResume(vulkan.RuntimeRenderer());
     return 0;
   }
+  if (argc == 2 && std::strcmp(argv[1], "--agc-size-api-only") == 0) {
+    CheckAgcShRegisterSizeApi();
+    CheckAgcReportedCommandSizeApis();
+    CheckVideoOutGlobalBlendSpaceExport();
+    return 0;
+  }
   if (argc == 2 && std::strcmp(argv[1], "--agc-draw-multi-only") == 0) {
     VulkanHarness vulkan;
     CheckAgcDrawIndirectMultiPacket(vulkan.RuntimeRenderer());
@@ -64372,6 +64438,9 @@ int main(int argc, char **argv) {
   CheckPm4PolygonOffsetRegisters(vulkan.RuntimeRenderer());
   CheckPm4DepthControlHighBits(vulkan.RuntimeRenderer());
   CheckPm4DepthRenderOverride(vulkan.RuntimeRenderer());
+  CheckAgcShRegisterSizeApi();
+  CheckAgcReportedCommandSizeApis();
+  CheckVideoOutGlobalBlendSpaceExport();
   CheckAgcShaderFusion();
   CheckAgcSystemTable(vulkan.RuntimeRenderer());
   CheckAgcWaitPackets(vulkan.RuntimeRenderer());

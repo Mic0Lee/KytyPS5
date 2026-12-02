@@ -191,9 +191,10 @@ struct GraphicContext {
 	// (VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT).
 	bool                               pipeline_library_enabled              = false;
 	bool                               pipeline_creation_cache_control_enabled = false;
-	// KYTY_BDA_PAGETABLE_SPARSE=1: sparseBinding + sparseResidencyBuffer enabled, unbound buffer
-	// ranges read as zero (residencyNonResidentStrict) and queue_family can bind sparse memory.
+	// KYTY_BDA_PAGETABLE_SPARSE=1: sparseBinding + sparseResidencyBuffer enabled; empty ranges
+	// read as zero through residencyNonResidentStrict or the AMD zero-page alias workaround.
 	bool                               sparse_residency_buffer_enabled       = false;
+	bool                               zero_page_table_enabled               = false;
 	// KYTY_TEXTURE_SPARSE_RESIDENCY=1: sparseBinding + sparseResidencyImage2D enabled, strict.
 	bool                               sparse_residency_image_enabled        = false;
 	bool                                      mesh_shader_enabled                   = false;

@@ -2,6 +2,7 @@
 
 #include "common/abi.h"
 #include "common/assert.h"
+#include "common/diagnostics.h"
 #include "common/emulatorConfig.h"
 #include "common/file.h"
 #include "common/logging/log.h"
@@ -59,6 +60,9 @@ static void PrintSystemInfo() {
 	     "  Intel CPU compatibility (AMD instruction patch): %s\n\n",
 	     KYTY_BUILD_LABEL, platform_name, info.ProcessorName.c_str(),
 	     std::thread::hardware_concurrency(), Config::GetAmdCpuDecision().c_str());
+	Common::Diagnostics::WriteLine(fmt::format(
+	    "SYSTEM build={} os={} cpu=\"{}\" logical_cores={}", KYTY_BUILD_LABEL, platform_name,
+	    info.ProcessorName, std::thread::hardware_concurrency()));
 }
 
 static void KytyClose() {
@@ -101,6 +105,7 @@ static void Init(const Config::ConfigOptions& cfg, const std::filesystem::path& 
 	subsystems.Initialize<Config::Lifecycle>();
 	Config::Load(cfg);
 	subsystems.Initialize<Log::Lifecycle>();
+	subsystems.Initialize<Common::Diagnostics::Lifecycle>();
 
 	if (Common::File::IsFileExisting(param_json)) {
 		Loader::SystemContentLoadParamSfo(param_json);
@@ -182,6 +187,8 @@ void Run(const RunOptions& options) {
 	if (!title_id.empty()) {
 		Log::WriteToConsoleAndLog(fmt::format("Title ID: {}\n", title_id));
 	}
+	Common::Diagnostics::WriteLine(fmt::format("GAME title_id={} elf={}", title_id.empty() ? "UNKNOWN" : title_id,
+	                                           options.elf.filename().string()));
 	// A start without u59-preset.json (direct, or a launcher without the file) says so once.
 	for (const auto& line: Common::U59Preset::StartupWarnings([](const char* name) { return std::getenv(name); })) {
 		Log::WriteToConsoleAndLog(line);

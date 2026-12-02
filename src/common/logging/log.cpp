@@ -1,5 +1,6 @@
 #include "common/logging/log.h"
 
+#include "common/diagnostics.h"
 #include "common/emulatorConfig.h"
 
 #include <cstdio>
@@ -66,6 +67,7 @@ bool IsSilent() {
 }
 
 void Write(fmt::text_style style, std::string_view text) {
+	Common::Diagnostics::CaptureLog(text);
 	if (!g_initialized) {
 		WriteStdout(text, style);
 		return;

@@ -54,9 +54,9 @@ public:
 	// (GraphicContext::transfer_queue_family), when the device has that queue.
 	// host_cached: mapped cached host memory (CPU writes stay in the CPU caches, the GPU reads
 	// them over the bus) instead of what `usage` picks (KYTY_STREAM_RING_HOST, BufferCache).
-	// sparse_residency: a sparse residency buffer without memory (DeviceLocal only, needs
-	// GraphicContext::sparse_residency_buffer_enabled); its owner binds memory to the ranges it
-	// uses, the others read as zero (KYTY_BDA_PAGETABLE_SPARSE, BufferCache).
+	// sparse_residency: a sparse residency buffer without initial memory (DeviceLocal only, needs
+	// GraphicContext::sparse_residency_buffer_enabled); its owner binds memory to populated ranges,
+	// while empty ranges read as zero (KYTY_BDA_PAGETABLE_SPARSE, BufferCache).
 	Buffer(GraphicContext& graphics, CommandScheduler& scheduler, MemoryUsage usage,
 	       uint64_t cpu_address, vk::BufferUsageFlags flags, uint64_t size,
 	       bool transfer_shared = false, bool host_cached = false, bool sparse_residency = false);

@@ -1095,12 +1095,13 @@ struct BufferCache::SideReadbackState {
 };
 
 // KYTY_BDA_PAGETABLE_SPARSE: memory for the sparse page table, in chunks of zeroed device memory
-// handed out one sparse block at a time. A chunk is zeroed (through a plain buffer over its memory)
-// and that fill has completed before any of its blocks is bound, and every bind is waited for here:
-// a block reads zero before its bind (residencyNonResidentStrict) and after it, so no GPU work, in
-// flight or recorded later, can see anything but zero or an entry written after the bind.
+// handed out one sparse block at a time. When zero-page aliasing is needed, every unpopulated block
+// maps to one shared zero block and is replaced by a private block before its first entry is written.
 struct BufferCache::SparsePageTable {
 	static constexpr uint32_t ChunkBlocks = 32;
+	static constexpr uint8_t  Unbound     = 0;
+	static constexpr uint8_t  ZeroAlias   = 1;
+	static constexpr uint8_t  Backed      = 2;
 
 	struct Chunk {
 		VmaAllocation  allocation = nullptr;
@@ -1109,14 +1110,14 @@ struct BufferCache::SparsePageTable {
 		uint32_t       used       = 0;
 	};
 
-	SparsePageTable(GraphicContext& context, vk::Buffer buffer, uint64_t size)
+	SparsePageTable(GraphicContext& context, vk::Buffer buffer, uint64_t size, bool zero_page_alias)
 	    : graphics(context), table(buffer) {
 		vk::MemoryRequirements requirements {};
 		graphics.device.getBufferMemoryRequirements(table, &requirements);
 		block_size       = requirements.alignment;
 		memory_type_bits = requirements.memoryTypeBits;
 		EXIT_IF(block_size == 0 || size % block_size != 0 || memory_type_bits == 0);
-		bound.assign(static_cast<size_t>(size / block_size), 0);
+		bound.assign(static_cast<size_t>(size / block_size), Unbound);
 		vk::CommandPoolCreateInfo pool_info {};
 		pool_info.flags            = vk::CommandPoolCreateFlagBits::eTransient |
 		                             vk::CommandPoolCreateFlagBits::eResetCommandBuffer;
@@ -1126,8 +1127,12 @@ struct BufferCache::SparsePageTable {
 		vk::FenceCreateInfo fence_info {};
 		RequireVulkanSuccess(graphics.device.createFence(&fence_info, nullptr, &fence),
 		                     "create BDA page table fence");
-		LOGF("BDA page table: sparse residency, %zu blocks of %" PRIu64 " KiB (KYTY_BDA_PAGETABLE_SPARSE)\n",
-		     bound.size(), block_size / 1024);
+		if (zero_page_alias) {
+			AddZeroPageAlias();
+		}
+		LOGF("BDA page table: sparse residency, %zu blocks of %" PRIu64
+		     " KiB (KYTY_BDA_PAGETABLE_SPARSE%s)\n",
+		     bound.size(), block_size / 1024, zero_page_alias ? ", shared zero page" : "");
 	}
 
 	~SparsePageTable() {
@@ -1136,6 +1141,12 @@ struct BufferCache::SparsePageTable {
 			                -static_cast<int64_t>(block_size * ChunkBlocks));
 			VramStats::UnregisterBuffer(chunk.allocation);
 			vmaFreeMemory(graphics.allocator, chunk.allocation);
+		}
+		if (zero_page_allocation != nullptr) {
+			VramStats::Note(VramStats::Kind::OtherBuffer, true,
+			                -static_cast<int64_t>(zero_page_bytes));
+			VramStats::UnregisterBuffer(zero_page_allocation);
+			vmaFreeMemory(graphics.allocator, zero_page_allocation);
 		}
 		if (fence != nullptr) {
 			graphics.device.destroyFence(fence, nullptr);
@@ -1161,6 +1172,82 @@ struct BufferCache::SparsePageTable {
 		RequireVulkanSuccess(result, operation);
 		RequireVulkanSuccess(graphics.device.waitForFences(1, &fence, VK_TRUE, UINT64_MAX), operation);
 		RequireVulkanSuccess(graphics.device.resetFences(1, &fence), operation);
+	}
+
+	void AddZeroPageAlias() {
+		vk::BufferCreateInfo zero_info {};
+		zero_info.size  = block_size;
+		zero_info.usage = vk::BufferUsageFlagBits::eTransferDst;
+		vk::Buffer zero_buffer = nullptr;
+		RequireVulkanSuccess(graphics.device.createBuffer(&zero_info, nullptr, &zero_buffer),
+		                     "create BDA page table shared zero buffer");
+		vk::MemoryRequirements zero_requirements {};
+		graphics.device.getBufferMemoryRequirements(zero_buffer, &zero_requirements);
+		VkMemoryRequirements requirements {};
+		requirements.size           = std::max(block_size, static_cast<uint64_t>(zero_requirements.size));
+		requirements.alignment      = std::max<uint64_t>(block_size, zero_requirements.alignment);
+		requirements.memoryTypeBits = memory_type_bits & zero_requirements.memoryTypeBits;
+		EXIT_IF(requirements.memoryTypeBits == 0);
+
+		VmaAllocationCreateInfo create {};
+		create.flags         = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+		create.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		VmaAllocationInfo info {};
+		RequireVulkanSuccess(static_cast<vk::Result>(
+		                         vmaAllocateMemory(graphics.allocator, &requirements, &create,
+		                                           &zero_page_allocation, &info)),
+		                     "allocate BDA page table shared zero page");
+		zero_page_memory = info.deviceMemory;
+		zero_page_offset = info.offset;
+		zero_page_bytes  = info.size;
+		EXIT_IF(zero_page_offset % block_size != 0);
+		RequireVulkanSuccess(static_cast<vk::Result>(
+		                         vmaBindBufferMemory(graphics.allocator, zero_page_allocation, zero_buffer)),
+		                     "bind BDA page table shared zero buffer");
+
+		vk::CommandBufferAllocateInfo command_info {};
+		command_info.commandPool        = pool;
+		command_info.level              = vk::CommandBufferLevel::ePrimary;
+		command_info.commandBufferCount = 1;
+		vk::CommandBuffer command = nullptr;
+		RequireVulkanSuccess(graphics.device.allocateCommandBuffers(&command_info, &command),
+		                     "allocate BDA page table zero-page command buffer");
+		vk::CommandBufferBeginInfo begin {};
+		begin.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
+		RequireVulkanSuccess(command.begin(&begin), "begin BDA page table zero-page fill");
+		command.fillBuffer(zero_buffer, 0, block_size, 0);
+		RequireVulkanSuccess(command.end(), "end BDA page table zero-page fill");
+		vk::SubmitInfo submit {};
+		submit.commandBufferCount = 1;
+		submit.pCommandBuffers    = &command;
+		SubmitAndWait([&](vk::Queue queue) { return queue.submit(1, &submit, fence); },
+		              "zero BDA page table shared zero page");
+		graphics.device.freeCommandBuffers(pool, 1, &command);
+		graphics.device.destroyBuffer(zero_buffer, nullptr);
+
+		std::vector<vk::SparseMemoryBind> binds;
+		binds.reserve(bound.size());
+		for (uint64_t block = 0; block < bound.size(); block++) {
+			vk::SparseMemoryBind bind {};
+			bind.resourceOffset = block * block_size;
+			bind.size           = block_size;
+			bind.memory         = zero_page_memory;
+			bind.memoryOffset   = zero_page_offset;
+			binds.push_back(bind);
+		}
+		vk::SparseBufferMemoryBindInfo buffer_bind {};
+		buffer_bind.buffer    = table;
+		buffer_bind.bindCount = static_cast<uint32_t>(binds.size());
+		buffer_bind.pBinds    = binds.data();
+		vk::BindSparseInfo bind_info {};
+		bind_info.bufferBindCount = 1;
+		bind_info.pBufferBinds    = &buffer_bind;
+		SubmitAndWait([&](vk::Queue queue) { return queue.bindSparse(1, &bind_info, fence); },
+		              "alias BDA page table shared zero page");
+
+		std::fill(bound.begin(), bound.end(), ZeroAlias);
+		VramStats::Note(VramStats::Kind::OtherBuffer, true, static_cast<int64_t>(zero_page_bytes));
+		VramStats::RegisterBuffer(zero_page_allocation, {zero_page_bytes, 0, 0, true, false});
 	}
 
 	// Allocates a chunk of device memory the table can bind and zeroes it.
@@ -1223,8 +1310,9 @@ struct BufferCache::SparsePageTable {
 		const auto first = offset / block_size;
 		const auto last  = (offset + size - 1) / block_size;
 		std::vector<vk::SparseMemoryBind> binds;
+		uint64_t newly_backed = 0;
 		for (auto block = first; block <= last; ++block) {
-			if (bound[block] != 0) {
+			if (bound[block] == Backed) {
 				continue;
 			}
 			if (chunks.empty() || chunks.back().used == ChunkBlocks) {
@@ -1238,7 +1326,8 @@ struct BufferCache::SparsePageTable {
 			bind.memoryOffset   = chunk.offset + uint64_t {chunk.used} * block_size;
 			binds.push_back(bind);
 			chunk.used++;
-			bound[block] = 1;
+			bound[block] = Backed;
+			newly_backed++;
 		}
 		if (binds.empty()) {
 			return;
@@ -1252,7 +1341,7 @@ struct BufferCache::SparsePageTable {
 		bind_info.pBufferBinds    = &buffer_bind;
 		SubmitAndWait([&](vk::Queue queue) { return queue.bindSparse(1, &bind_info, fence); },
 		              "bind BDA page table memory");
-		bound_blocks += binds.size();
+		bound_blocks += newly_backed;
 	}
 
 	GraphicContext&      graphics;
@@ -1261,6 +1350,10 @@ struct BufferCache::SparsePageTable {
 	uint32_t             memory_type_bits = 0;
 	std::vector<uint8_t> bound;
 	std::vector<Chunk>   chunks;
+	VmaAllocation       zero_page_allocation = nullptr;
+	vk::DeviceMemory    zero_page_memory     = nullptr;
+	uint64_t            zero_page_offset     = 0;
+	uint64_t            zero_page_bytes      = 0;
 	uint64_t             bound_blocks = 0;
 	vk::CommandPool      pool  = nullptr;
 	vk::Fence            fence = nullptr;
@@ -1731,7 +1824,8 @@ BufferCache::BufferCache(GraphicContext& graphics, CommandScheduler& scheduler,
 	}
 	if (m_bda_pagetable_buffer.IsSparse()) {
 		m_bda_sparse = std::make_unique<SparsePageTable>(m_graphics, m_bda_pagetable_buffer.Handle(),
-		                                                 BDA_PAGETABLE_ALLOCATION);
+		                                                 BDA_PAGETABLE_ALLOCATION,
+		                                                 m_graphics.zero_page_table_enabled);
 	}
 	CreateBdaTags(); // KYTY_BDA_ACCESS_TAGS (bufferCacheTags.cpp)
 	CreateBdaLive(); // KYTY_BDA_LIVE_PAGES (bufferCacheLive.cpp)
@@ -6886,11 +6980,13 @@ void BufferCache::ReportVram() {
 	}
 	VramStats::Line("non-guest buffers (%zu), largest MiB:%s", buffers.size(), line.c_str());
 	if (m_bda_sparse != nullptr) {
-		VramStats::Line("BDA page table: sparse, %llu of %zu blocks bound (%.1f of %.1f MiB) in %zu chunks",
+		VramStats::Line("BDA page table: sparse, %llu of %zu data blocks (%.1f MiB payload / %.1f MiB logical) "
+		                "in %zu chunks%s",
 		                static_cast<unsigned long long>(m_bda_sparse->bound_blocks),
 		                m_bda_sparse->bound.size(),
 		                ToMiB(m_bda_sparse->bound_blocks * m_bda_sparse->block_size),
-		                ToMiB(BDA_PAGETABLE_SIZE), m_bda_sparse->chunks.size());
+		                ToMiB(BDA_PAGETABLE_SIZE), m_bda_sparse->chunks.size(),
+		                m_bda_sparse->zero_page_allocation != nullptr ? " + shared zero page" : "");
 	} else {
 		VramStats::Line("BDA page table: dense, %.1f MiB", ToMiB(BDA_PAGETABLE_SIZE));
 	}
