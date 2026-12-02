@@ -1099,10 +1099,8 @@ public:
 					selector.bitset = r.Bool();
 					if (r.Bool()) selector.excluded = r.U32();
 					if (r.Bool()) {
-						auto& ranks  = selector.ranks.emplace();
-						ranks.source = r.U32();
-						ranks.stride = r.U32();
-						ranks.offset = r.U32();
+						selector.ranks.emplace(DescriptorSource::IndirectDescriptor::SelectorRead::MaskRanks {
+						    .source = r.U32(), .stride = r.U32(), .offset = r.U32()});
 					}
 				}
 				image.table_source       = r.U32();
