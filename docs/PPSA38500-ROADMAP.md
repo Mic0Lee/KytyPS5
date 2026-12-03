@@ -142,6 +142,28 @@ kontrol edildi; runtime testi çalıştırılmadı, çünkü mevcut test hedefin
 linklemek geniş emulator bağımlılıklarını derlemeyi gerektiriyor. Oyun görüntüsü
 de kullanıcıda tekrar test edilmeden doğrulanmış sayılmayacak.
 
+`ea1c6d9` ile yapılan Windows denemesinde oyun introdan ana menüye ulaştı ve
+sonraki dakikalarda düzenli flip üretti (çoğunlukla 30 FPS); ancak loading
+ilerlemedi. Yeni hata `0x8002000d` (`KERNEL_ERROR_EACCES`), `kind=3`
+(`AllocatePaForPrt`): `0xf000000000+0x7f0000` ve
+`0xf000800000+0x590000` aralıkları AMM tahsisinde reddedildi. Yerel kod bu
+sonucu yalnızca istenen aralık tamamen `Reserved`/`Prt` aralığı değilse döndürüyor.
+Ardından `anim_concat.rpf` için APR hedefi `0xf200080000+0x10000` 30 saniye
+eşlenmeyi bekledi ve `EFAULT` aldı; bu, takılmanın AMM eşlemesiyle ilişkili
+olduğunu destekliyor. Bellek ölçümleri bu hatanın fiziksel bellek yetersizliği
+olduğunu göstermiyor. Önceki 400 MiB ve 13 MiB normal direct eşlemeleri aynı
+VA bölgesinde görüldüğü için, AMM `MapAsPrt`/unmap sırasının hatalı olduğu
+kanıtlanmadan direct aralığı zorla ezmek güvenli değil.
+
+Bu çalıştırmada `AMM trace:` satırı yok. Sonraki kısa denemede launcher'ı
+başlatan aynı Windows CMD oturumunda `set KYTY_AMM_TRACE=1` çalıştırıp
+emulatorü oradan başlat; yeni logda özellikle `0xf000000000` ve
+`0xf000800000` adresleri için `AMM trace: map/unmap` satırlarını ve başarısız
+`AllocatePaForPrt` satırından önceki sırayı paylaş. Bu sıra, PRT placeholder
+komutunun hiç gelmediğini mi yoksa bir sonraki AMM unmap'in PRT aralığını mı
+sildiğini ayırmak için gerekli. Bu nedenle bu logdan sonra yeni bir bellek
+davranışı değişikliği yapılmadı.
+
 Paylaşılan tam logda ne `Guest assert trap ... stepped over` ne de `AMM trace:`
 satırı var; bu çalıştırmada tanılama değişkenlerinin emulator sürecine geçtiği
 doğrulanamıyor. Sonraki kısa çalıştırmayı launcher'ı başlatan aynı Windows
@@ -322,3 +344,4 @@ gider.
 | 2026-12-03 | PPSA38500 PRT sonrası test (`930cef3`) | İlk logda `first-flip` ve `0x8002000c` (`KERNEL_ERROR_ENOMEM`) vardı; bellek sayacı yüksek olsa da ENOMEM'in kaynağı henüz bilinmiyordu. | İlk Windows tanılama logu incelendi; yeni build/test yapılmadı | FPS/ilk flip görüldü, görünür görüntü yok | Tam Kyty logunu al; hata bağlamını API çağrılarıyla eşleştir |
 | 2026-12-03 | PPSA38500 tam log (`930cef3`) | `0xf000000000` adresine 400 MiB doğrudan eşleme başarılı; sonrasında aynı başlangıç adresine 13 MiB `KernelReserveVirtualRange` (`FIXED | NO_OVERWRITE`) isteği geldi ve `INT 0x41` / ENOMEM ile durdu. Kaynakta no-overwrite çakışması ENOMEM döndürüyor. Logda AMM trace/assert-continue marker'ı yok. | Tam Kyty logu incelendi; `git diff --check` dışında build/test gerekmedi | `first-flip frame=5`, loading frame 20 ve 3840x2160 render-target kayıtları var; kullanıcı görüntü alamıyor | AMM unmap/map sırasını `KYTY_AMM_TRACE=1` ile doğrula; env'leri aynı CMD'den launcher'a aktar |
 | 2026-12-03 | PPSA38500 boş PRT aralığını yeniden rezerve etme | PRT placeholder ayrı range türü oldu; yalnızca tamamen boş PRT span'inde `FIXED | NO_OVERWRITE` rezervasyonuna izin veriliyor. Eşlenmiş PRT sayfaları ve diğer çakışmalar reddedilmeye devam ediyor. | Sadece `memory.cpp` ve PRT test çeviri birimleri derlendi; derleme başarılı, runtime testi çalıştırılmadı | Windows oyun testi bekliyor | `virtual_memory_allocation_tests --prt-only` ile test et; yeni emulator build'inde görüntü çıkışını doğrula |
+| 2026-12-03 | PPSA38500 ana menü / loading takılması (`ea1c6d9`) | Intro ve ana menüye ulaşıldı, düzenli flip var. İki `AllocatePaForPrt` (`kind=3`) komutu `EACCES` döndürüyor; ardından APR `anim_concat.rpf` hedefinin eşlenmesini bekleyip `EFAULT` alıyor. Bu kaynakta hedef span'in `Reserved`/`Prt` olmamasına işaret ediyor; komut sırası logda yok. | Yeni 42.9 MB logda hedefli arama yapıldı; kaynak değişikliği yapılmadı | Ana menü var; loading ilerlemiyor | `KYTY_AMM_TRACE=1` ile yeni kısa deneme; hedef VA'larda AMM map/unmap sırasını karşılaştır |
