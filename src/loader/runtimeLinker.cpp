@@ -1001,6 +1001,7 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 				std::snprintf(thread_name, sizeof(thread_name), "(unnamed guest thread)");
 			}
 		}
+		std::string fault_memory;
 		append("--- Guest fault context ---\n");
 		append("thread: {}\n", thread_name);
 		append("pc: 0x{:016x} in {}\n", info->exception_address, pc_module);
@@ -1025,7 +1026,8 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 				       static_cast<uint32_t>(mbi.Protect), static_cast<uint32_t>(mbi.Type));
 			}
 #endif
-			append("{}", Libs::LibKernel::Memory::DescribeAddressForCrash(info->access_violation_vaddr));
+			fault_memory = Libs::LibKernel::Memory::DescribeAddressForCrash(info->access_violation_vaddr);
+			append("{}", fault_memory);
 		}
 		append("rax={:016x} rbx={:016x} rcx={:016x} rdx={:016x}\n"
 		       "rsi={:016x} rdi={:016x} rbp={:016x} rsp={:016x}\n"
@@ -1040,6 +1042,14 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 				append("{}{:02x}", (i % 16 == 0) ? "\n " : " ", code[i]);
 			}
 			append("\n");
+		}
+		std::string code_bytes = "unavailable";
+		if (IsReadableRange(info->exception_address, 16)) {
+			const auto* code = reinterpret_cast<const uint8_t*>(info->exception_address);
+			code_bytes.clear();
+			for (int i = 0; i < 16; i++) {
+				fmt::format_to(std::back_inserter(code_bytes), "{}{:02x}", i == 0 ? "" : " ", code[i]);
+			}
 		}
 		if (IsReadableRange(info->rsp, 32 * sizeof(uint64_t))) {
 			const auto* stack = reinterpret_cast<const uint64_t*>(info->rsp);
@@ -1102,6 +1112,18 @@ static bool KytyExceptionHandler(const Common::HostException::ExceptionInfo& exc
 			}
 		}
 #endif
+		std::replace(fault_memory.begin(), fault_memory.end(), '\n', ';');
+		Common::Diagnostics::WriteEvent(fmt::format(
+		    "HOST_CRASH type={} code=0x{:08x} pc=0x{:016x} module={} access={} address=0x{:016x} "
+		    "thread={} guest_memory=\"{}\" rax={:016x} rbx={:016x} rcx={:016x} rdx={:016x} "
+		    "rsi={:016x} rdi={:016x} rbp={:016x} rsp={:016x} r8={:016x} r9={:016x} "
+		    "r10={:016x} r11={:016x} r12={:016x} r13={:016x} r14={:016x} r15={:016x} "
+		    "code_bytes=\"{}\"",
+		    magic_enum::enum_name(info->type), info->native_code, info->exception_address, pc_module,
+		    magic_enum::enum_name(info->access_violation_type), info->access_violation_vaddr, thread_name,
+		    fault_memory, info->rax, info->rbx, info->rcx, info->rdx, info->rsi, info->rdi, info->rbp,
+		    info->rsp, info->r8, info->r9, info->r10, info->r11, info->r12, info->r13, info->r14,
+		    info->r15, code_bytes));
 		Log::WriteToConsoleAndLog(report);
 		std::fflush(stdout);
 	}
@@ -1372,33 +1394,27 @@ static void PatchProgram(Program* program, uint64_t address, uint64_t size) {
 		//   call <handler>
 		//   mov <reg>,rax
 		//   nop ...
-		const uint8_t tls_pattern[5]       = {0x64, 0x48, 0x8B, 0x00, 0x25};
-		const uint8_t zero_displacement[4] = {};
-
 		EXIT_IF(Jit::Call9::GetSize() != 9);
 
 		auto* start_ptr = reinterpret_cast<uint8_t*>(address);
-		auto* end_ptr   = start_ptr + size - Jit::Call9::GetSize();
+		auto* segment_end = start_ptr + size;
 
-		for (auto* ptr = start_ptr; ptr <= end_ptr; ptr++) {
+		for (auto* ptr = start_ptr; ptr < segment_end; ptr++) {
 			auto*  inst_ptr     = ptr;
 			size_t prefix_count = 0;
-			while (prefix_count < 3 && inst_ptr < start_ptr + size && *inst_ptr == 0x66) {
+			while (prefix_count < 3 && inst_ptr < segment_end && *inst_ptr == 0x66) {
 				inst_ptr++;
 				prefix_count++;
 			}
 
-			if (inst_ptr + Jit::Call9::GetSize() > start_ptr + size) {
+			if (static_cast<size_t>(segment_end - inst_ptr) < Jit::Call9::GetSize()) {
 				break;
 			}
 
-			const uint8_t modrm = inst_ptr[3];
-			if (memcmp(inst_ptr, tls_pattern, 3) == 0 && (modrm & 0xc7u) == 0x04u &&
-			    inst_ptr[4] == tls_pattern[4] &&
-			    memcmp(inst_ptr + 5, zero_displacement, sizeof(zero_displacement)) == 0) {
+			uint8_t reg = 0;
+			if (Jit::DecodeTlsBaseLoad(inst_ptr, reg)) {
 				LOGF("Patch tls at addr: [%016" PRIx64 "]\n", reinterpret_cast<uint64_t>(inst_ptr));
 
-				const auto reg = (modrm >> 3u) & 7u;
 				EXIT_NOT_IMPLEMENTED(reg == 4u);
 
 				// A raw scan can encounter a 0x66 in the preceding instruction, so do not
@@ -2608,7 +2624,7 @@ void RuntimeLinker::SetupTlsHandler(Program* program) {
 
 	code->SetFunc(TlsMainGetAddr);
 
-	for (uint8_t reg = 1; reg < 8; reg++) {
+	for (uint8_t reg = 1; reg < 16; reg++) {
 		if (reg == 4) {
 			continue;
 		}

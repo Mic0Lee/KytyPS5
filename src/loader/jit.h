@@ -7,6 +7,17 @@ namespace Loader::Jit {
 
 #pragma pack(1)
 
+[[nodiscard]] inline bool DecodeTlsBaseLoad(const uint8_t* code, uint8_t& reg) noexcept {
+	const uint8_t rex = code[1];
+	if (code[0] != 0x64 || (rex != 0x48 && rex != 0x4c) || code[2] != 0x8b ||
+	    (code[3] & 0xc7u) != 0x04u || code[4] != 0x25 || code[5] != 0 || code[6] != 0 ||
+	    code[7] != 0 || code[8] != 0) {
+		return false;
+	}
+	reg = static_cast<uint8_t>(((code[3] >> 3u) & 7u) | ((rex & 0x04u) != 0 ? 8u : 0u));
+	return true;
+}
+
 struct JmpRax {
 	template <class Handler>
 	void SetFunc(Handler func) {
@@ -51,7 +62,10 @@ struct TlsRegStub {
 		*reinterpret_cast<uint32_t*>(&code[9]) = offset32;
 	}
 
-	void SetOutputReg(uint8_t reg) { code[15] = 0xc0u | (reg & 7u); }
+	void SetOutputReg(uint8_t reg) {
+		code[13] = static_cast<uint8_t>(0x48u | ((reg & 8u) != 0 ? 0x01u : 0u));
+		code[15] = static_cast<uint8_t>(0xc0u | (reg & 7u));
+	}
 
 	static uint64_t GetOffset(uint8_t reg) {
 		return 0x100 + static_cast<uint64_t>(reg) * GetSize();

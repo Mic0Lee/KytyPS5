@@ -5542,6 +5542,64 @@ void TestTlsStubsPreserveFlags() {
 	Libs::LibKernel::Memory::FreeGuestMemory(mapping, stub_size + CODE_SIZE);
 	Check(test, preserved, "TLS stubs changed the caller's flags or registers");
 }
+
+KYTY_MS_ABI uint8_t* TlsStubExtendedTestAddress() {
+	return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(0x123456789abcull));
+}
+
+void TestTlsStubExtendedRegister() {
+	const char*    test      = "TlsStubExtendedRegister";
+	const uint64_t stub_size = Loader::Jit::SafeCall::GetSize();
+	constexpr uint64_t CODE_SIZE = 0x1000;
+	constexpr uint8_t  REG       = 13;
+	const auto         mapping   = Libs::LibKernel::Memory::AllocateProgramMemory(
+	    0x0000000906100000ull, stub_size + CODE_SIZE, Common::VirtualMemory::Mode::ExecuteReadWrite,
+	    "tls_stub_extended_test");
+	Check(test, mapping != 0, "failed to allocate TLS stub test code");
+	auto* safe_call = new (reinterpret_cast<void*>(mapping)) Loader::Jit::SafeCall;
+	safe_call->SetFunc(TlsStubExtendedTestAddress);
+	const auto stub_address = mapping + Loader::Jit::TlsRegStub::GetOffset(REG);
+	auto*      stub         = new (reinterpret_cast<void*>(stub_address)) Loader::Jit::TlsRegStub;
+	stub->SetFunc(mapping);
+	stub->SetOutputReg(REG);
+
+	using Fixture = uint64_t(KYTY_SYSV_ABI*)(uint64_t*);
+	Xbyak::CodeGenerator code(CODE_SIZE, reinterpret_cast<void*>(mapping + stub_size));
+	code.push(code.rbx);
+	code.push(code.r13);
+	code.sub(code.rsp, 8);
+	code.mov(code.rbx, code.rdi);
+	code.mov(code.rax, 0x5555555555555555ull);
+	code.mov(code.al, 0x7f);
+	code.add(code.al, 1);
+	code.mov(code.r11, stub_address);
+	code.call(code.r11);
+	code.mov(code.qword[code.rbx], code.r13);
+	code.mov(code.qword[code.rbx + 8], code.rax);
+	code.pushf();
+	code.pop(code.rax);
+	code.add(code.rsp, 8);
+	code.pop(code.r13);
+	code.pop(code.rbx);
+	code.ret();
+	Check(test, Xbyak::GetError() == 0, "failed to generate extended-register TLS fixture");
+	Check(test, Common::VirtualMemory::FlushInstructionCache(mapping, stub_size + CODE_SIZE),
+	      "failed to flush extended-register TLS fixture");
+	std::array<uint64_t, 2> registers {};
+	const auto flags = reinterpret_cast<Fixture>(mapping + stub_size)(registers.data());
+	Libs::LibKernel::Memory::FreeGuestMemory(mapping, stub_size + CODE_SIZE);
+	Check(test, registers[0] == 0x123456789abcull &&
+	                registers[1] == 0x5555555555555580ull && (flags & 0x8d5u) == 0x890u,
+	      "TLS stub did not write the extended register or preserve RAX/flags");
+}
+
+void TestDecodeTlsBaseLoadExtendedRegister() {
+	const char*   test = "DecodeTlsBaseLoadExtendedRegister";
+	const uint8_t instruction[] = {0x64, 0x4c, 0x8b, 0x2c, 0x25, 0, 0, 0, 0};
+	uint8_t       reg = 0;
+	Check(test, Loader::Jit::DecodeTlsBaseLoad(instruction, reg) && reg == 13,
+	      "failed to decode MOV R13, qword ptr FS:[0]");
+}
 #endif
 
 // tests/TrinityTests.cpp (upstream 651ef73a0), linked into this test.
@@ -5804,6 +5862,8 @@ int main(int argc, char** argv) {
 	RunTest(TestModuleRelocationUsesWritableHostMapping);
 #if defined(__linux__) || KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
 	RunTest(TestTlsStubsPreserveFlags);
+	RunTest(TestTlsStubExtendedRegister);
+	RunTest(TestDecodeTlsBaseLoadExtendedRegister);
 #endif
 
 	if (g_failed_tests != 0) {
