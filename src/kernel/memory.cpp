@@ -4016,11 +4016,13 @@ static bool IsReservedSpan(uint64_t start, uint64_t size) {
 	                   [](const auto& range) { return range.type == VirtualRangeType::Reserved; });
 }
 
-static bool IsReservedOrPrtSpan(uint64_t start, uint64_t size) {
+static bool IsPrtAllocationTargetSpan(uint64_t start, uint64_t size) {
 	std::vector<VirtualRanges::Range> ranges;
 	return g_virtual_ranges->QuerySpan(start, size, &ranges) &&
 	       std::all_of(ranges.begin(), ranges.end(), [](const auto& range) {
-		       return range.type == VirtualRangeType::Reserved || range.type == VirtualRangeType::Prt;
+		       return range.type == VirtualRangeType::Reserved ||
+		              range.type == VirtualRangeType::Prt ||
+		              range.type == VirtualRangeType::Direct;
 	       });
 }
 
@@ -4475,7 +4477,7 @@ int AllocatePaForPrtMemory(uint64_t vaddr, size_t size, int type, int prot) {
 	if (!IsAmmPrtRange(vaddr, size) || type < 11 || type > 20 || (prot & ~0x3f3) != 0) {
 		return KERNEL_ERROR_EINVAL;
 	}
-	if (!IsReservedOrPrtSpan(vaddr, size)) {
+	if (!IsPrtAllocationTargetSpan(vaddr, size)) {
 		return KERNEL_ERROR_EACCES;
 	}
 

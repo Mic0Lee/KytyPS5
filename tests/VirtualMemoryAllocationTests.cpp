@@ -3357,6 +3357,28 @@ void TestPrtAllocationMapsAndReleasesDirectMemory() {
 	      "fixed reservation moved from the empty PRT range");
 	CheckOk(test, KernelMunmap(va, size), "KernelMunmap(reused PRT range)");
 
+	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory(restore before direct map)");
+	void* direct_reservation = reinterpret_cast<void*>(va);
+	CheckOk(test,
+	        KernelReserveVirtualRange(&direct_reservation, page,
+	                                  SceKernelMapFixed | SceKernelMapNoOverwrite, page),
+	        "KernelReserveVirtualRange(reuse PRT page)");
+	int64_t old_direct_memory = 0;
+	CheckOk(test,
+	        KernelAllocateDirectMemory(0, KernelGetDirectMemorySize(), page, page,
+	                                   SceKernelMtypeC, &old_direct_memory),
+	        "KernelAllocateDirectMemory(overlapping PRT)");
+	void* direct_mapping = reinterpret_cast<void*>(va);
+	CheckOk(test,
+	        KernelMapDirectMemory2(&direct_mapping, page, SceKernelMtypeC, 0x03,
+	                               SceKernelMapFixed, old_direct_memory, page),
+	        "KernelMapDirectMemory2(overlapping PRT)");
+	CheckOk(test, AllocatePaForPrtMemory(va, size, SceKernelMtypeC, 0x03),
+	        "AllocatePaForPrtMemory(replace direct mapping)");
+	CheckOk(test, KernelReleaseDirectMemory(old_direct_memory, page),
+	        "KernelReleaseDirectMemory(replaced mapping)");
+	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory(release replacement allocation)");
+
 	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory(restore before allocation)");
 	CheckOk(test, AllocatePaForPrtMemory(va, size, SceKernelMtypeC, 0x03),
 	        "AllocatePaForPrtMemory");

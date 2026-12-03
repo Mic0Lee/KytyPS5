@@ -144,32 +144,34 @@ de kullanıcıda tekrar test edilmeden doğrulanmış sayılmayacak.
 
 `ea1c6d9` ile yapılan Windows denemesinde oyun introdan ana menüye ulaştı ve
 sonraki dakikalarda düzenli flip üretti (çoğunlukla 30 FPS); ancak loading
-ilerlemedi. Yeni hata `0x8002000d` (`KERNEL_ERROR_EACCES`), `kind=3`
-(`AllocatePaForPrt`): `0xf000000000+0x7f0000` ve
-`0xf000800000+0x590000` aralıkları AMM tahsisinde reddedildi. Yerel kod bu
-sonucu yalnızca istenen aralık tamamen `Reserved`/`Prt` aralığı değilse döndürüyor.
-Ardından `anim_concat.rpf` için APR hedefi `0xf200080000+0x10000` 30 saniye
-eşlenmeyi bekledi ve `EFAULT` aldı; bu, takılmanın AMM eşlemesiyle ilişkili
-olduğunu destekliyor. Bellek ölçümleri bu hatanın fiziksel bellek yetersizliği
-olduğunu göstermiyor. Önceki 400 MiB ve 13 MiB normal direct eşlemeleri aynı
-VA bölgesinde görüldüğü için, AMM `MapAsPrt`/unmap sırasının hatalı olduğu
-kanıtlanmadan direct aralığı zorla ezmek güvenli değil.
+ilerlemedi. İki `AllocatePaForPrt` (`kind=3`) komutu
+`0x8002000d` (`KERNEL_ERROR_EACCES`) döndürdü:
+`0xf000000000+0x7f0000` ve `0xf000800000+0x590000`. Paylaşılan trace bağlamı,
+bu aralıklardan önce `0xf000000000+0xd00000` için sabit `NO_OVERWRITE`
+rezervasyon ve aynı aralığa başarılı direct-memory eşlemesi gösteriyor
+(`dmem=0x30c0e0000`). İki başarısız PRT tahsisi de bu 13 MiB eşlemeyle
+örtüşüyor; ikincisi aralığın son 0x90000 baytında PRT placeholder'ına taşıyor.
+Bu nedenle ret, VRAM/RAM yetersizliği değil, PRT tahsisinin mevcut Direct
+aralık türünü kabul etmemesiydi. APR `anim_concat.rpf` okumasındaki son `EFAULT`
+bu AMM tahsis hatalarının ardından geliyor.
 
-Bu çalıştırmada `AMM trace:` satırı yok. Sonraki kısa denemede launcher'ı
-başlatan aynı Windows CMD oturumunda `set KYTY_AMM_TRACE=1` çalıştırıp
-emulatorü oradan başlat; yeni logda özellikle `0xf000000000` ve
-`0xf000800000` adresleri için `AMM trace: map/unmap` satırlarını ve başarısız
-`AllocatePaForPrt` satırından önceki sırayı paylaş. Bu sıra, PRT placeholder
-komutunun hiç gelmediğini mi yoksa bir sonraki AMM unmap'in PRT aralığını mı
-sildiğini ayırmak için gerekli. Bu nedenle bu logdan sonra yeni bir bellek
-davranışı değişikliği yapılmadı.
+`AllocatePaForPrtMemory` mevcut fixed-map uygulaması olan
+`KernelMapDirectMemory2` üzerinden eşlediği için, `Reserved`/`Prt` yanında
+`Direct` aralıklarını da hedef olarak kabul edecek şekilde dar kapsamlı
+düzeltildi. Eşleme, var olan Direct view'i normal fixed-map temizleme yolu ile
+kaldırıyor; PRT tahsisine ait doğrudan bellek yaşam döngüsü izlenmeye devam
+ediyor. Regresyon testi, bir sayfası Direct ve kalanı boş PRT olan karışık span'i
+aynı PRT tahsisiyle değiştirmeyi kapsıyor. İki değişen C++ çeviri birimi
+`clang++ -fsyntax-only` kontrolünden geçti; tam test hedefi ortamda
+`glslangValidator` bulunmadığı için derlenemedi ve runtime testi çalıştırılmadı.
+Henüz bu kodu içeren Windows build'iyle oyun testi yapılmadı.
 
-Paylaşılan tam logda ne `Guest assert trap ... stepped over` ne de `AMM trace:`
-satırı var; bu çalıştırmada tanılama değişkenlerinin emulator sürecine geçtiği
-doğrulanamıyor. Sonraki kısa çalıştırmayı launcher'ı başlatan aynı Windows
-CMD sürecinde `KYTY_GUEST_ASSERT_CONTINUE=1` ve `KYTY_AMM_TRACE=1` ile yap.
-Assertion atlatma yalnızca tanılama amaçlıdır; kalıcı varsayılan yapılmamalı ve
-oyunun sağlıklı çalıştığını kanıtlamaz.
+Önceki paylaşılan tam logda ne `Guest assert trap ... stepped over` ne de
+`AMM trace:` satırı vardı; o çalıştırmada tanılama değişkenlerinin emulator
+sürecine geçtiği doğrulanamamıştı. Sonraki kısa çalıştırmada `KYTY_AMM_TRACE=1`
+ile AMM trace alındı. `KYTY_GUEST_ASSERT_CONTINUE=1` ise yalnızca tanılama
+amacıyla kullanılmalı; kalıcı varsayılan yapılmamalı ve oyunun sağlıklı
+çalıştığını kanıtlamaz.
 
 Ek kaynak: upstream [#2571](https://github.com/KytyPS5/KytyPS5/issues/2571),
 [#2557](https://github.com/KytyPS5/KytyPS5/issues/2557) ve
@@ -345,3 +347,4 @@ gider.
 | 2026-12-03 | PPSA38500 tam log (`930cef3`) | `0xf000000000` adresine 400 MiB doğrudan eşleme başarılı; sonrasında aynı başlangıç adresine 13 MiB `KernelReserveVirtualRange` (`FIXED | NO_OVERWRITE`) isteği geldi ve `INT 0x41` / ENOMEM ile durdu. Kaynakta no-overwrite çakışması ENOMEM döndürüyor. Logda AMM trace/assert-continue marker'ı yok. | Tam Kyty logu incelendi; `git diff --check` dışında build/test gerekmedi | `first-flip frame=5`, loading frame 20 ve 3840x2160 render-target kayıtları var; kullanıcı görüntü alamıyor | AMM unmap/map sırasını `KYTY_AMM_TRACE=1` ile doğrula; env'leri aynı CMD'den launcher'a aktar |
 | 2026-12-03 | PPSA38500 boş PRT aralığını yeniden rezerve etme | PRT placeholder ayrı range türü oldu; yalnızca tamamen boş PRT span'inde `FIXED | NO_OVERWRITE` rezervasyonuna izin veriliyor. Eşlenmiş PRT sayfaları ve diğer çakışmalar reddedilmeye devam ediyor. | Sadece `memory.cpp` ve PRT test çeviri birimleri derlendi; derleme başarılı, runtime testi çalıştırılmadı | Windows oyun testi bekliyor | `virtual_memory_allocation_tests --prt-only` ile test et; yeni emulator build'inde görüntü çıkışını doğrula |
 | 2026-12-03 | PPSA38500 ana menü / loading takılması (`ea1c6d9`) | Intro ve ana menüye ulaşıldı, düzenli flip var. İki `AllocatePaForPrt` (`kind=3`) komutu `EACCES` döndürüyor; ardından APR `anim_concat.rpf` hedefinin eşlenmesini bekleyip `EFAULT` alıyor. Bu kaynakta hedef span'in `Reserved`/`Prt` olmamasına işaret ediyor; komut sırası logda yok. | Yeni 42.9 MB logda hedefli arama yapıldı; kaynak değişikliği yapılmadı | Ana menü var; loading ilerlemiyor | `KYTY_AMM_TRACE=1` ile yeni kısa deneme; hedef VA'larda AMM map/unmap sırasını karşılaştır |
+| 2026-12-03 | PPSA38500 direct/PRT çakışması | Yeni trace, `0xf000000000+0xd00000` direct eşlemesinin (`dmem=0x30c0e0000`) daha sonraki iki PRT tahsisiyle örtüştüğünü kanıtladı. `AllocatePaForPrtMemory` hedef doğrulaması Direct span'lerini kabul ediyor; AMM'nin fixed map'i önceki direct view'i kaldırıyor. Karışık Direct+Prt regresyon testi eklendi. | İki değişen C++ çeviri birimi `clang++ -fsyntax-only` geçti. Tam test hedefi, ortamda `glslangValidator` bulunmadığı için derlenemedi; runtime testi çalıştırılmadı. | Yeni Windows build ve loading sonucu bekleniyor | `virtual_memory_allocation_tests --prt-only` ve PPSA38500 Windows loading testini çalıştır |
