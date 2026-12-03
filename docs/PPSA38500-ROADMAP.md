@@ -173,6 +173,15 @@ ile AMM trace alındı. `KYTY_GUEST_ASSERT_CONTINUE=1` ise yalnızca tanılama
 amacıyla kullanılmalı; kalıcı varsayılan yapılmamalı ve oyunun sağlıklı
 çalıştığını kanıtlamaz.
 
+`fc6f820` ile yapılan sonraki Windows denemesinde önceki loading aşaması geçti;
+bu kez `0x902c05eb4` guest PC'sinde `0xffffffffffffffff` okuma erişim ihlali
+oluştu. Crash context guest adresinin ayrılmamış/eşlenmemiş olduğunu ve o
+adreste queued AMM map bulunmadığını bildiriyor; önceki PRT `EACCES`/APR
+`EFAULT` hataları bu logda yok. Kayıtlardaki tek çağrılmış unresolved import
+`8ntsRd07EQA`, TextToSpeech2 `Speak` olarak tanımlandı; mevcut kütüphaneye
+başarı döndüren no-op export'u eklendi. Bu çağrının crash'e neden olduğu
+kanıtlanmadı; yeni build testi sonraki adım.
+
 Ek kaynak: upstream [#2571](https://github.com/KytyPS5/KytyPS5/issues/2571),
 [#2557](https://github.com/KytyPS5/KytyPS5/issues/2557) ve
 [#2600](https://github.com/KytyPS5/KytyPS5/issues/2600) logları; resmi upstream
@@ -348,3 +357,4 @@ gider.
 | 2026-12-03 | PPSA38500 boş PRT aralığını yeniden rezerve etme | PRT placeholder ayrı range türü oldu; yalnızca tamamen boş PRT span'inde `FIXED | NO_OVERWRITE` rezervasyonuna izin veriliyor. Eşlenmiş PRT sayfaları ve diğer çakışmalar reddedilmeye devam ediyor. | Sadece `memory.cpp` ve PRT test çeviri birimleri derlendi; derleme başarılı, runtime testi çalıştırılmadı | Windows oyun testi bekliyor | `virtual_memory_allocation_tests --prt-only` ile test et; yeni emulator build'inde görüntü çıkışını doğrula |
 | 2026-12-03 | PPSA38500 ana menü / loading takılması (`ea1c6d9`) | Intro ve ana menüye ulaşıldı, düzenli flip var. İki `AllocatePaForPrt` (`kind=3`) komutu `EACCES` döndürüyor; ardından APR `anim_concat.rpf` hedefinin eşlenmesini bekleyip `EFAULT` alıyor. Bu kaynakta hedef span'in `Reserved`/`Prt` olmamasına işaret ediyor; komut sırası logda yok. | Yeni 42.9 MB logda hedefli arama yapıldı; kaynak değişikliği yapılmadı | Ana menü var; loading ilerlemiyor | `KYTY_AMM_TRACE=1` ile yeni kısa deneme; hedef VA'larda AMM map/unmap sırasını karşılaştır |
 | 2026-12-03 | PPSA38500 direct/PRT çakışması | Yeni trace, `0xf000000000+0xd00000` direct eşlemesinin (`dmem=0x30c0e0000`) daha sonraki iki PRT tahsisiyle örtüştüğünü kanıtladı. `AllocatePaForPrtMemory` hedef doğrulaması Direct span'lerini kabul ediyor; AMM'nin fixed map'i önceki direct view'i kaldırıyor. Karışık Direct+Prt regresyon testi eklendi. | İki değişen C++ çeviri birimi `clang++ -fsyntax-only` geçti. Tam test hedefi, ortamda `glslangValidator` bulunmadığı için derlenemedi; runtime testi çalıştırılmadı. | Yeni Windows build ve loading sonucu bekleniyor | `virtual_memory_allocation_tests --prt-only` ve PPSA38500 Windows loading testini çalıştır |
+| 2026-12-03 | PPSA38500 sonraki loading crash (`fc6f820`) | Önceki loading aşaması geçti; guest PC `0x902c05eb4`'te ayrılmamış `0xffffffffffffffff` adresine read AV. Logda eski PRT/AMM hata kodları yok. Çağrılmış tek unresolved import `TextToSpeech2Speak` (`8ntsRd07EQA`) için mevcut lib stub desenine uygun no-op başarı export'u eklendi; crash sebebi olduğu kanıtlanmadı. | Yeni değişiklik için test/build bekleniyor | Yeni Windows build ile tekrar test bekleniyor | `Speak` unresolved satırının kalktığını ve crash/ilerlemeyi gözlemle; gerekirse crash trace'ini karşılaştır |
