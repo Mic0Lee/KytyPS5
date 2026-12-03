@@ -112,7 +112,13 @@ NID'sini ve AMPR PRT tahsis NID'sini aynı başlangıç oturumunda gösteriyor.
 | `yu17wG8L5FI` | Upstream'in NID kaydı Trinity donanım yetenek sorgusu olarak bağlanmış. `Config::Ps5ProEnabled()` üzerinden yanıt verir; varsayılan/base modda false. | Kernel export'u eklendi ve Trinity testine config eşlemesi eklendi. |
 | `da1Sm8-QDoU`, `oz6zQq1JwCE` | AGC ACB/DCB atomic-memory paket boyutu sorguları; upstream ve bağımsız AGC tabloları 9 DWORD / 36 byte veriyor. | İki size-query export'u eklendi; packet writer veya atomic-memory semantiği eklenmedi. |
 | `Y-5vneiBtzk`, `0ZOG0jc9nRg`, `+u6dKSLWM2o` | ACB event-write, ACB rewind ve DCB command-parser stall size query'leri; mevcut packet üreticilerinin düzeninden sırasıyla 8, 8 ve 8 byte. | Boyut API'leri ve NID'leri eklendi. |
-| `d3lKWPM6odc` | `sceAmprAmmCommandBufferAllocatePaForPrt`; PRT komut tamponunda fiziksel adres tahsisi. | **Ertelendi.** Mevcut ağaçta eşdeğer AMPR/PRT tahsis yolu yok; yanlış başarılı stub GPU bellek eşlemesini bozabilir. Gerçek PRT API ve guest memory yaşam döngüsü tasarlanmadan `OK` döndürülmemeli. |
+| `ZJCgt+aPHAU`, `d3lKWPM6odc` | `sceAmprAmmCommandBufferMapAsPrt` ve `sceAmprAmmCommandBufferAllocatePaForPrt`; sırasıyla PRT aralığını ayırma ve doğrudan bellekten fiziksel sayfalarla eşleme. | `MapAsPrt` ve `AllocatePaForPrt` AMM kayıt/yürütme hattına eklendi. PRT fiziksel tahsisleri doğrudan bellek ayırıcısından alınır ve AMM unmap/PRT replacement sırasında serbest bırakılır. Bu logla gelen ilk uygulama; Windows oyun testi ve varsa sonraki PRT komutlarının doğrulanması bekleniyor. |
+
+Son PPSA38500 Windows logu, önceki TLS çökmesinin aşıldığını ve yeni hatanın
+`0xf000000000` PRT adresinde eşlenmemiş yazma olduğunu doğruladı. Aynı çalıştırmada
+yukarıdaki iki AMPR import'u çözümsüz kalmıştı; bu nedenle başarı döndüren stub yerine
+komut kaydı, gerçek host/guest bellek eşlemesi ve tahsis ömrü eklendi. Bu değişiklik
+henüz oyun üzerinde test edilmedi.
 
 Ek kaynak: upstream [#2571](https://github.com/KytyPS5/KytyPS5/issues/2571),
 [#2557](https://github.com/KytyPS5/KytyPS5/issues/2557) ve

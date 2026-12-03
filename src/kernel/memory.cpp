@@ -1454,6 +1454,12 @@ static std::unique_ptr<FlexibleMemory>    g_flexible_memory;
 static std::unique_ptr<PooledMemory>      g_pooled_memory;
 static std::unique_ptr<VirtualRanges>     g_virtual_ranges;
 static std::unique_ptr<GuestAddressSpace> g_guest_address_space;
+struct AmmPrtAllocation {
+	uint64_t va   = 0;
+	uint64_t dmem = 0;
+	uint64_t size = 0;
+};
+static std::vector<AmmPrtAllocation>      g_amm_prt_allocations;
 static callback_func_t                    g_alloc_callback        = nullptr;
 static callback_func_t                    g_free_callback         = nullptr;
 static std::atomic<uint64_t>              g_memory_pool_committed = 0;
@@ -2864,6 +2870,7 @@ static void InitializeMemorySizes() {
 }
 
 void Initialize() {
+	g_amm_prt_allocations.clear();
 	if (!g_flexible_memory_size_frozen) {
 		InitializeMemorySizes();
 	}
@@ -2890,6 +2897,7 @@ void Initialize() {
 }
 
 void Shutdown() {
+	g_amm_prt_allocations.clear();
 	g_pooled_memory.reset();
 	g_flexible_memory.reset();
 	g_physical_memory.reset();
@@ -4398,6 +4406,80 @@ static bool IsAmmMemoryRange(uint64_t vaddr, size_t size) {
 	       UINT64_MAX - vaddr >= size;
 }
 
+static bool IsAmmPrtRange(uint64_t vaddr, size_t size) {
+	const auto window_end = kAmmWindowBase + kAmmWindowSize;
+	return IsAmmMemoryRange(vaddr, size) && vaddr >= kAmmWindowBase &&
+	       vaddr < window_end && size <= window_end - vaddr;
+}
+
+static void ReleaseAmmPrtAllocations(uint64_t vaddr, uint64_t size) {
+	const auto end = vaddr + size;
+	for (size_t i = 0; i < g_amm_prt_allocations.size();) {
+		const auto allocation = g_amm_prt_allocations[i];
+		const auto alloc_end  = allocation.va + allocation.size;
+		const auto first      = std::max(vaddr, allocation.va);
+		const auto last       = std::min(end, alloc_end);
+		if (first >= last) {
+			++i;
+			continue;
+		}
+
+		EXIT_IF(KernelCheckedReleaseDirectMemory(
+		            static_cast<int64_t>(allocation.dmem + (first - allocation.va)),
+		            static_cast<size_t>(last - first)) != OK);
+		g_amm_prt_allocations.erase(g_amm_prt_allocations.begin() + static_cast<ptrdiff_t>(i));
+		if (allocation.va < first) {
+			g_amm_prt_allocations.push_back(
+			    {allocation.va, allocation.dmem, first - allocation.va});
+		}
+		if (last < alloc_end) {
+			g_amm_prt_allocations.push_back(
+			    {last, allocation.dmem + (last - allocation.va), alloc_end - last});
+		}
+	}
+}
+
+int MapPrtMemory(uint64_t vaddr, size_t size) {
+	MemoryOperationLock memory_operation_lock;
+	if (!IsAmmPrtRange(vaddr, size)) {
+		return KERNEL_ERROR_EINVAL;
+	}
+	const int result = ReplaceFixedRangeWithReserved(vaddr, size);
+	if (result == OK) {
+		ReleaseAmmPrtAllocations(vaddr, size);
+	}
+	return result;
+}
+
+int AllocatePaForPrtMemory(uint64_t vaddr, size_t size, int type, int prot) {
+	MemoryOperationLock memory_operation_lock;
+	if (!IsAmmPrtRange(vaddr, size) || type < 11 || type > 20 || (prot & ~0x3f3) != 0) {
+		return KERNEL_ERROR_EINVAL;
+	}
+	if (!IsReservedSpan(vaddr, size)) {
+		return KERNEL_ERROR_EACCES;
+	}
+
+	// CPU, AMPR and ACP write permissions imply the matching read permission.
+	prot |= (prot >> 1) & 0x141;
+	int64_t dmem = 0;
+	const int allocation_result = KernelAllocateDirectMemory(
+	    0, static_cast<int64_t>(KernelGetDirectMemorySize()), size, 0x4000, type, &dmem);
+	if (allocation_result != OK) {
+		return allocation_result;
+	}
+
+	void* address = reinterpret_cast<void*>(vaddr);
+	const int map_result = KernelMapDirectMemory2(&address, size, type, prot, 0x10, dmem, 0x4000);
+	if (map_result != OK) {
+		EXIT_IF(KernelCheckedReleaseDirectMemory(dmem, size) != OK);
+		return map_result;
+	}
+
+	g_amm_prt_allocations.push_back({vaddr, static_cast<uint64_t>(dmem), size});
+	return OK;
+}
+
 int UnmapAmmMemory(uint64_t vaddr, size_t size) {
 	MemoryOperationLock memory_operation_lock;
 	if (!IsAmmMemoryRange(vaddr, size)) return KERNEL_ERROR_EINVAL;
@@ -4409,6 +4491,7 @@ int UnmapAmmMemory(uint64_t vaddr, size_t size) {
 	for (const auto& range: ranges) {
 		UnmapMemoryOwner(range);
 	}
+	ReleaseAmmPrtAllocations(vaddr, size);
 	return OK;
 }
 

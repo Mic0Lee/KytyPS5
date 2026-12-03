@@ -3333,6 +3333,45 @@ void TestAmmUnmapAcceptsHolesAndRestoresGpuRange() {
 	std::printf("[host]    %-48s ok\n", test);
 }
 
+void TestPrtAllocationMapsAndReleasesDirectMemory() {
+	using namespace Libs::LibKernel::Memory;
+	const char*        test = "PrtAllocationMapsAndReleasesDirectMemory";
+	constexpr uint64_t page = SceKernelPageSize;
+	constexpr uint64_t va   = kAmmWindowBase;
+	constexpr uint64_t size = page * 2;
+	int64_t            before_offset = 0;
+	size_t             before_size   = 0;
+	Check(test, MapPrtMemory(va - page, page) == Libs::LibKernel::KERNEL_ERROR_EINVAL,
+	      "MapPrtMemory accepted an address outside the AMM window");
+	CheckOk(test, KernelAvailableDirectMemorySize(0, KernelGetDirectMemorySize(), page,
+	                                             &before_offset, &before_size),
+	        "KernelAvailableDirectMemorySize(before)");
+
+	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory");
+	CheckOk(test, AllocatePaForPrtMemory(va, size, SceKernelMtypeC, 0x03),
+	        "AllocatePaForPrtMemory");
+	constexpr uint32_t marker = 0x50525421;
+	*reinterpret_cast<volatile uint32_t*>(va) = marker;
+	*reinterpret_cast<volatile uint32_t*>(va + page) = marker;
+	Check(test, *reinterpret_cast<volatile uint32_t*>(va) == marker,
+	      "allocated PRT memory did not retain CPU writes");
+	Check(test, *reinterpret_cast<volatile uint32_t*>(va + page) == marker,
+	      "allocated PRT memory did not retain writes on later pages");
+	CheckOk(test, MapPrtMemory(va, page), "MapPrtMemory(partial release)");
+	CheckOk(test, UnmapAmmMemory(va + page, page), "UnmapAmmMemory(release remainder)");
+	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory(restore reservation)");
+
+	int64_t after_offset = 0;
+	size_t  after_size   = 0;
+	CheckOk(test, KernelAvailableDirectMemorySize(0, KernelGetDirectMemorySize(), page,
+	                                             &after_offset, &after_size),
+	        "KernelAvailableDirectMemorySize(after)");
+	Check(test, after_size == before_size,
+	      "replacing allocated PRT memory did not return its direct-memory pages");
+	CheckOk(test, KernelMunmap(va, size), "KernelMunmap(PRT reservation)");
+	std::printf("[host]    %-48s ok\n", test);
+}
+
 void TestOrdinaryMappingsAvoidAmmWindow() {
 	// The AMM window (sceAmprAmmGetVirtualAddressRanges) belongs to AMM map commands, which map at
 	// fixed addresses. A direct map hinted at the window, or at 0x1000000000 (where Miles Morales
@@ -5826,6 +5865,7 @@ int main(int argc, char** argv) {
 	RunTest(TestClampRangeBitmapFollowsMappings);
 	RunTest(TestDirectMapQueryOffsetAndPartialMunmap);
 	RunTest(TestAmmUnmapAcceptsHolesAndRestoresGpuRange);
+	RunTest(TestPrtAllocationMapsAndReleasesDirectMemory);
 	RunTest(TestOrdinaryMappingsAvoidAmmWindow);
 	RunTest(TestDirectPartialProtectUnmapPreservesNeighbors);
 	RunTest(TestPartialUnmapPreservesHostPermissions);
