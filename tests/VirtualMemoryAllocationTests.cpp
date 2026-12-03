@@ -3348,8 +3348,24 @@ void TestPrtAllocationMapsAndReleasesDirectMemory() {
 	        "KernelAvailableDirectMemorySize(before)");
 
 	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory");
+	void* reused_prt = reinterpret_cast<void*>(va);
+	CheckOk(test,
+	        KernelReserveVirtualRange(&reused_prt, size, SceKernelMapFixed | SceKernelMapNoOverwrite,
+	                                  page),
+	        "KernelReserveVirtualRange(reuse empty PRT range)");
+	Check(test, reinterpret_cast<uint64_t>(reused_prt) == va,
+	      "fixed reservation moved from the empty PRT range");
+	CheckOk(test, KernelMunmap(va, size), "KernelMunmap(reused PRT range)");
+
+	CheckOk(test, MapPrtMemory(va, size), "MapPrtMemory(restore before allocation)");
 	CheckOk(test, AllocatePaForPrtMemory(va, size, SceKernelMtypeC, 0x03),
 	        "AllocatePaForPrtMemory");
+	void* occupied_prt = reinterpret_cast<void*>(va);
+	Check(test,
+	      KernelReserveVirtualRange(&occupied_prt, size,
+	                                SceKernelMapFixed | SceKernelMapNoOverwrite, page) ==
+	          Libs::LibKernel::KERNEL_ERROR_ENOMEM,
+	      "fixed no-overwrite reservation replaced allocated PRT pages");
 	constexpr uint32_t marker = 0x50525421;
 	*reinterpret_cast<volatile uint32_t*>(va) = marker;
 	*reinterpret_cast<volatile uint32_t*>(va + page) = marker;
@@ -5746,6 +5762,11 @@ int main(int argc, char** argv) {
 		return RunTrinityTests();
 	}
 	InitSubsystems();
+
+	if (argc == 2 && std::strcmp(argv[1], "--prt-only") == 0) {
+		RunTest(TestPrtAllocationMapsAndReleasesDirectMemory);
+		return g_failed_tests == 0 ? 0 : 1;
+	}
 
 	if (argc == 2 && std::strcmp(argv[1], "--backing-transfers-only") == 0) {
 		RunTest(TestConcurrentBackingReads);

@@ -114,11 +114,40 @@ NID'sini ve AMPR PRT tahsis NID'sini aynı başlangıç oturumunda gösteriyor.
 | `Y-5vneiBtzk`, `0ZOG0jc9nRg`, `+u6dKSLWM2o` | ACB event-write, ACB rewind ve DCB command-parser stall size query'leri; mevcut packet üreticilerinin düzeninden sırasıyla 8, 8 ve 8 byte. | Boyut API'leri ve NID'leri eklendi. |
 | `ZJCgt+aPHAU`, `d3lKWPM6odc` | `sceAmprAmmCommandBufferMapAsPrt` ve `sceAmprAmmCommandBufferAllocatePaForPrt`; sırasıyla PRT aralığını ayırma ve doğrudan bellekten fiziksel sayfalarla eşleme. | `MapAsPrt` ve `AllocatePaForPrt` AMM kayıt/yürütme hattına eklendi. PRT fiziksel tahsisleri doğrudan bellek ayırıcısından alınır ve AMM unmap/PRT replacement sırasında serbest bırakılır. Bu logla gelen ilk uygulama; Windows oyun testi ve varsa sonraki PRT komutlarının doğrulanması bekleniyor. |
 
-Son PPSA38500 Windows logu, önceki TLS çökmesinin aşıldığını ve yeni hatanın
-`0xf000000000` PRT adresinde eşlenmemiş yazma olduğunu doğruladı. Aynı çalıştırmada
-yukarıdaki iki AMPR import'u çözümsüz kalmıştı; bu nedenle başarı döndüren stub yerine
-komut kaydı, gerçek host/guest bellek eşlemesi ve tahsis ömrü eklendi. Bu değişiklik
-henüz oyun üzerinde test edilmedi.
+Önceki PPSA38500 Windows logu, TLS çökmesinden sonra `0xf000000000` PRT adresinde
+eşlenmemiş yazma olduğunu ve AMPR import'larının çözümsüz kaldığını gösterdi.
+Tam `930cef3` Kyty logunda `first-flip frame=5`, `loading-start frame=20` ve
+3840x2160 `RenderColorTarget` kayıtları var: oyun flip ve render-target
+işlemine ulaşıyor, ancak bunlar ekranda görüntünün gerçekten sunulduğunu
+kanıtlamıyor. Crash'teki `rax=0x8002000c` yine `KERNEL_ERROR_ENOMEM`; fakat tam
+log bunun doğrudan VRAM/PS5 fiziksel bellek tükenmesi olduğunu göstermiyor.
+Öncesinde `0xf000000000` adresine `0x19000000` (400 MiB) doğrudan bellek
+eşlemesi başarılı. Hemen crash öncesi `KernelReserveVirtualRange` aynı adreste
+`0x00d00000` boyutunda, `flags=0x00400090` ve 64 KiB alignment ile rezervasyon
+istiyor. `FIXED | NO_OVERWRITE` nedeniyle mevcut aralıkla çakışma, yerel
+`KernelReserveVirtualRange` uygulamasında ENOMEM döndürüyor. Bu nedenle en
+güçlü bulgu PRT VA aralığında çakışan eşleme/rezervasyon; hangi AMM işleminin
+bu aralığı canlı bıraktığı ve oyunun neden aynı VA'yı tekrar rezerve ettiği
+AMM trace olmadan kesin değil. Görüntü sorunu ayrıca doğrulanmalı.
+
+Bu çakışma için PRT placeholder aralıkları normal rezervasyonlardan ayrı bir
+range türü olarak izleniyor. `KernelReserveVirtualRange` yalnızca isteğin
+tamamı fiziksel sayfalarla eşlenmemiş PRT placeholder'larından oluşuyorsa
+`FIXED | NO_OVERWRITE` isteğine izin veriyor ve aralığı normal rezervasyona
+dönüştürüyor; tahsis edilmiş PRT sayfaları ve diğer tüm çakışmalar hâlâ
+`KERNEL_ERROR_ENOMEM` döndürüyor. PRT regresyon testi bu iki durumu,
+`--prt-only` filtresiyle ayrı çalıştırılabilecek şekilde kapsıyor. Değişen
+`memory.cpp` ve PRT test çeviri birimleri `clang++ -fsyntax-only` ile başarılı
+kontrol edildi; runtime testi çalıştırılmadı, çünkü mevcut test hedefini
+linklemek geniş emulator bağımlılıklarını derlemeyi gerektiriyor. Oyun görüntüsü
+de kullanıcıda tekrar test edilmeden doğrulanmış sayılmayacak.
+
+Paylaşılan tam logda ne `Guest assert trap ... stepped over` ne de `AMM trace:`
+satırı var; bu çalıştırmada tanılama değişkenlerinin emulator sürecine geçtiği
+doğrulanamıyor. Sonraki kısa çalıştırmayı launcher'ı başlatan aynı Windows
+CMD sürecinde `KYTY_GUEST_ASSERT_CONTINUE=1` ve `KYTY_AMM_TRACE=1` ile yap.
+Assertion atlatma yalnızca tanılama amaçlıdır; kalıcı varsayılan yapılmamalı ve
+oyunun sağlıklı çalıştığını kanıtlamaz.
 
 Ek kaynak: upstream [#2571](https://github.com/KytyPS5/KytyPS5/issues/2571),
 [#2557](https://github.com/KytyPS5/KytyPS5/issues/2557) ve
@@ -218,8 +247,9 @@ ve NID export'ları seçilerek eklendi; desteklenmeyen opcode üreten writer'lar
 ertelendi. Diğer Native commitleri ve Windows taşınabilirlik sınırları tabloda
 kaydedildi. Bu turda test çalıştırılmadı; kullanıcı testleri son aşamada yapacak.
 GTA VI loglarında görülen güvenli AGC boyut sorguları, Trinity sorgusu ve
-VideoOut global blend-space import'u da eklendi; PRT fiziksel bellek tahsisi
-bilinçli olarak yapılmadı. İlgili testler yazıldı fakat henüz çalıştırılmadı.
+VideoOut global blend-space import'u da eklendi. PRT fiziksel bellek tahsisi
+sonraki `930cef3` değişikliğinde eklendi; odaklı kaynak derlemeleri başarılı,
+fakat regresyon test fonksiyonu henüz çalıştırılmadı.
 Pinned submodule'lar ve geçici glslang aracıyla önceki CMake configure
 başarılıydı; `vma.cpp` derlendi. Tam emulator build'i değiştirilmemiş
 `compileWatch.cpp` dosyasındaki exceptions ayarı yüzünden tamamlanmadı. Yeni
@@ -289,3 +319,6 @@ gider.
 | 2026-12-02 | Windows CI linker düzeltmesi | `ShaderRecompilerComputeTests` içindeki VideoOut initializer bildirimi/çağrısı gerçek `Libs::LibGen5` namespace'ine taşındı | Kaynak düzeltildi; Windows CI ile doğrulama bekleniyor | Beklemede | Yeni `main` build'inde test hedefinin linklenmesini doğrula |
 | 2026-12-02 | CI platform başlığı düzeltmesi | `hleWaitStats.h`, MSVC'te `<intrin.h>`; x86-64 Clang/GCC'te `<x86intrin.h>` kullanacak şekilde ayrıldı | Önceki run'da Windows build/test/artifact başarılı; Linux `intrin.h` bulunamadığı için durdu; yeni Linux CI bekleniyor | Beklemede | Push sonrası Linux build'i, Windows mevcut artifact'i doğrula |
 | 2026-12-03 | PPSA38500 erken çökme / guest TLS | Eboot `MOV R13, qword ptr FS:[0]` çalıştırırken FS base Windows'ta 0 olduğundan null read; loader TLS patch'i yalnızca REX `0x48` ve GPR 0-7'yi eşliyordu, bu REX `0x4c`/R13 talimatını kaçırıyordu. Tarayıcı artık REX.R ile 16 register'ı tanıyor; TLS stubları R8-R15 çıktısını ve kayıtlarını destekliyor. Ayrıca crash özetini varsayılan tanı loguna ekledim. | Odaklı testler eklendi; standalone Clang decoder/stub check geçti; tam build/test çalıştırılmadı | RX 6700 XT'de yeniden test bekleniyor | Yeni build'de açılışı dene; kalan çöküşte `HOST_CRASH` olayını ve tam `_kyty.txt` hata bağlamını paylaş |
+| 2026-12-03 | PPSA38500 PRT sonrası test (`930cef3`) | İlk logda `first-flip` ve `0x8002000c` (`KERNEL_ERROR_ENOMEM`) vardı; bellek sayacı yüksek olsa da ENOMEM'in kaynağı henüz bilinmiyordu. | İlk Windows tanılama logu incelendi; yeni build/test yapılmadı | FPS/ilk flip görüldü, görünür görüntü yok | Tam Kyty logunu al; hata bağlamını API çağrılarıyla eşleştir |
+| 2026-12-03 | PPSA38500 tam log (`930cef3`) | `0xf000000000` adresine 400 MiB doğrudan eşleme başarılı; sonrasında aynı başlangıç adresine 13 MiB `KernelReserveVirtualRange` (`FIXED | NO_OVERWRITE`) isteği geldi ve `INT 0x41` / ENOMEM ile durdu. Kaynakta no-overwrite çakışması ENOMEM döndürüyor. Logda AMM trace/assert-continue marker'ı yok. | Tam Kyty logu incelendi; `git diff --check` dışında build/test gerekmedi | `first-flip frame=5`, loading frame 20 ve 3840x2160 render-target kayıtları var; kullanıcı görüntü alamıyor | AMM unmap/map sırasını `KYTY_AMM_TRACE=1` ile doğrula; env'leri aynı CMD'den launcher'a aktar |
+| 2026-12-03 | PPSA38500 boş PRT aralığını yeniden rezerve etme | PRT placeholder ayrı range türü oldu; yalnızca tamamen boş PRT span'inde `FIXED | NO_OVERWRITE` rezervasyonuna izin veriliyor. Eşlenmiş PRT sayfaları ve diğer çakışmalar reddedilmeye devam ediyor. | Sadece `memory.cpp` ve PRT test çeviri birimleri derlendi; derleme başarılı, runtime testi çalıştırılmadı | Windows oyun testi bekliyor | `virtual_memory_allocation_tests --prt-only` ile test et; yeni emulator build'inde görüntü çıkışını doğrula |
